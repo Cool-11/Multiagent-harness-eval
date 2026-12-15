@@ -1,0 +1,41 @@
+{
+  "status": "candidate",
+  "checked_on": "2026-12-16",
+  "tasks": [
+    {
+      "id": "regex-log",
+      "repository": "https://github.com/harbor-framework/terminal-bench-2",
+      "revision": "2fd12b88aafdd04a52c298e3940bcb189f9766d6",
+      "sha256": {
+        "regex-log/environment/Dockerfile": "5f264ff0bf62a49aee3c6398447de5108df141e7a2ad35c6de8ef39fa62049c6",
+        "regex-log/instruction.md": "4f7ac05e70cf9220ea0f1e5a052c5f908cd0fa884e847d80b0bd51bae2e96f9c",
+        "regex-log/task.toml": "6bc98525852755caf1fe34c174c2f10f4328adb4ce6c1968dcafe1c877e4e160",
+        "regex-log/tests/test.sh": "4770437ea96c3cc84684b4f99d55fb148fcac09f9ea1e8ef49de487716e6c334",
+        "regex-log/tests/test_outputs.py": "345c3bd09ab6f6fe8c8361a58c0a47bf0a13b3fcb38a5ac7824e44ff855e8f72"
+      }
+    },
+    {
+      "id": "db-wal-recovery",
+      "repository": "https://github.com/harbor-framework/terminal-bench-2",
+      "revision": "2fd12b88aafdd04a52c298e3940bcb189f9766d6",
+      "sha256": {
+        "db-wal-recovery/environment/Dockerfile": "63a260531c62f4ae72060db17f295c0aa03cfc6321f8162c324b7aa6b3f81302",
+        "db-wal-recovery/instruction.md": "5a20375162921b8911c67035d1905df7fd335d1bed03044271e608b2c3c93b26",
+        "db-wal-recovery/task.toml": "1cdc2c615e259bc10265efbe71b518332070c1c002e226566399e9788f18d0aa",
+        "db-wal-recovery/tests/test.sh": "4770437ea96c3cc84684b4f99d55fb148fcac09f9ea1e8ef49de487716e6c334",
+        "db-wal-recovery/tests/test_outputs.py": "88dc5c2a3abba75bca0e0f9136223ae5bb585d5984b8d9eba51a7829c1d2ba49"
+      }
+    },
+    {
+      "id": "Recap/mini-002",
+      "repository": "https://github.com/microsoft/InfoOrgBench",
+      "revision": "98b7dc9d6738cfaa97db97850df6fcc1ee90b988",
+      "sha256": {
+        "benchmark/inputs/public/Recap/mini-002.json": "406081099269376dd5e37a96a734f8a813e48b985ed3a360324fadca95783bab",
+        "benchmark/inputs/reference/Recap/mini-002.json": "3d8b36d9cb805d3b32d16f32748d6eb3a74347df5b8454554b1c71aff8b5cad7",
+        "benchmark/manifest.json": "a4035faa6fdb48a0f4e8ee38ba7b665f6ba6c8376cb2907081ccbec62d99cd5a",
+        "benchmark/run_task.py": "9452cdf31ac74faafaf34aa38b87d5d17abad434a4e35dcba93cafe0dbb6161f"
+      }
+    }
+  ]
+}

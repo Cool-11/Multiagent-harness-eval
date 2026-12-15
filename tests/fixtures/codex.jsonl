@@ -1,0 +1,7 @@
+{"type":"thread.started","thread_id":"synthetic"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"cmd","type":"command_execution","status":"in_progress","command":"example"}}
+{"type":"item.completed","item":{"id":"cmd","type":"command_execution","exit_code":1,"status":"completed"}}
+{"type":"item.started","item":{"id":"retry","type":"command_execution","status":"in_progress"}}
+{"type":"item.completed","item":{"id":"retry","type":"command_execution","status":"completed","exit_code":0}}
+{"type":"turn.completed"}

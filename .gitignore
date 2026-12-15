@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+.private/
+runs/
+*.jsonl
+!tests/fixtures/*.jsonl
+*.zstd
+timeline.json
+timeline.md

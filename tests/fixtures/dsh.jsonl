@@ -1,0 +1,7 @@
+{"type":"session","version":4,"id":"synthetic"}
+{"type":"turn/start","time":100}
+{"type":"tool/call","time":110,"data":{"callId":"a","name":"read"}}
+{"type":"tool/call","time":115,"data":{"callId":"b","name":"pwsh"}}
+{"type":"tool/result","time":125,"data":{"message":{"toolCallId":"b","isError":true}}}
+{"type":"tool/result","time":132,"data":{"message":{"source":{"callId":"a"},"isError":false}}}
+{"type":"turn/end","time":141}
