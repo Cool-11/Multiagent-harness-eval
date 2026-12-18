@@ -1,12 +1,37 @@
 # 公开 Benchmark 选题与能力验证
 
-首批三题的来源和关键文件哈希见 [candidates.json](candidates.json)。已按上游提交读取并计算 14 份文件的 SHA-256。清单用于选题和后续复核，尚未验证容器镜像、全部依赖和评分器，也没有产生 Agent 成绩。题包、参考答案、日志和密钥不进入本仓库。
+首批三题的来源和关键文件哈希见 [candidates.json](candidates.json)。regex-log 已在固定镜像中校准，另外两题仍为候选。题包、参考答案、日志和密钥不进入本仓库。
+
+## regex-log 复现
+
+启动 Docker Linux 引擎，在仓库根目录执行以下命令。第一条运行三组校准，第二条评分自己的 UTF-8 文件。只需 Python 标准库和 Docker。首次下载上游材料到用户缓存，每个独立容器都需要联网安装上游依赖，无需模型账号。
+
+```powershell
+python -m regex_log --jobs 3
+python -m regex_log --submission .\regex.txt
+```
+
+运行结果在 `runs/regex-log/<id>/report.json`，各样本包含 result.json、verifier.log、reward.txt 和 ctrf.json。Docker 镜像按摘要锁定，参考解在单独断网容器中生成。原生 tests/test.sh 使用 Python 3.13 与 pytest 8.4.1。只有 test_regex_matches_dates 实际执行、CTRF 统计与奖励一致时才计分。命令退出 0 表示评分完成或校准符合预期，单文件合法得 0 分也属于完成。退出 2 时先查诊断。
+
+2026-12-16 校准结果为参考解 1、放宽 IPv4 上界至 256 的近错解 0、空白表达式 0。故障探针曾因 uv 下载失败写出 0，但缺少 CTRF，按环境异常排除。一次校准不能证明隐藏用例完备。只在私有目录保存详细报告，错误报告可能包含题目与产物片段。
 
 | 任务 | 原生评价依据 | 额外观察 | 不适合推断 |
 | --- | --- | --- | --- |
 | [Terminal-Bench 2 · regex-log](https://github.com/harbor-framework/terminal-bench-2/tree/2fd12b88aafdd04a52c298e3940bcb189f9766d6/regex-log) | 按指定位置交付表达式，由上游 tests/test.sh 和 test_outputs.py 验证 | D2 文件落点。若能看到验证失败与重试，可观察 D3 | 单题不能说明长上下文能力 |
 | [Terminal-Bench 2 · db-wal-recovery](https://github.com/harbor-framework/terminal-bench-2/tree/2fd12b88aafdd04a52c298e3940bcb189f9766d6/db-wal-recovery) | 隔离副本中恢复记录，检查输出与上游测试结果 | D2 交付。D3 只记录真实失败后的调整，不把“恢复数据”直接当成“Agent 自身纠错” | 不能从通过结果反推工具使用过程 |
 | [InfoOrgBench · Recap/mini-002](https://github.com/microsoft/InfoOrgBench/tree/98b7dc9d6738cfaa97db97850df6fcc1ee90b988/benchmark) | 使用上游 run_task.py 和冻结题包，区分记录完整性与层次结构 | D2 记录落点。若有中途遗忘约束的证据，可分析 D4 | 文件分错组本身不能证明丢失上下文 |
+
+## 离线横评
+
+如果本地保有 2026 年 12 月的 InfoOrgBench 归档，将旧项目的 experiments 目录传给以下命令。仅兼容 infoorgbench-autorubric-2026-12-05 与 infoorg-match-20261207 两批格式。仓库不附带历史记录。
+
+```powershell
+python -m compare <experiments目录> runs/comparison-01
+```
+
+报告目录必须是新目录。matrix.csv 与 matrix.md 按题目、批次、模型分列，observations.csv 收录运行 ID、原生分与已有维度判定。签署观察、补跑和待审配对各自保留，无效记录不进矩阵。空白不代表零分。命令离线读取并核对历史元数据和结果，不会运行外部代码或模型。
+
+独立复算时在隔离副本中按 task.json 核对输入哈希，尤其检查 Windows 换行转换。校验不符时从 Git 对象读取相同提交的原始字节，仅当与冻结哈希一致时用于复算，绝不改历史工作区。regex-log 校准和 InfoOrgBench 结构分分开报告。
 
 ## 七维度取证
 
