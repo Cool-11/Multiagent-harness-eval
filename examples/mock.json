@@ -1,0 +1,10 @@
+{
+  "budget_micro_cny": 6000,
+  "max_calls": 3,
+  "input_limit": 1000,
+  "output_limit": 250,
+  "input_price": 2,
+  "output_price": 8,
+  "timeout_ms": 1000,
+  "cases": ["retry", "wrong"]
+}
