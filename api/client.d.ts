@@ -36,6 +36,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/experiments/{id}/slots/{ordinal}/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getTimeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -77,6 +93,37 @@ export interface components {
                 reason: string | null;
                 spent_micro_cny: number | null;
             }[];
+        };
+        Timeline: {
+            /** Format: uuid */
+            id: string;
+            ordinal: number;
+            /** @constant */
+            availability: "available";
+            events: {
+                seq: number;
+                source_line: number;
+                start_line: number | null;
+                /** @enum {string} */
+                kind: "thread.started" | "turn.started" | "turn.completed" | "turn.failed" | "error" | "tool.start" | "tool.update" | "tool.end" | "agent_message" | "reasoning" | "todo_list";
+                call_id: string | null;
+                tool: ("command_execution" | "file_change" | "mcp_tool_call" | "web_search" | "collab_tool_call") | null;
+                status: ("success" | "failed" | "unknown") | null;
+                duration_ms: number | null;
+            }[];
+            diagnostics: {
+                source_line: number;
+                /** @enum {string} */
+                code: "invalid_json" | "invalid_record" | "unknown_event" | "missing_call_id" | "ambiguous_start" | "unmatched_update" | "unmatched_result" | "missing_outcome" | "reversed_time" | "missing_result";
+            }[];
+        } | {
+            /** Format: uuid */
+            id: string;
+            ordinal: number;
+            /** @constant */
+            availability: "unavailable";
+            /** @enum {string} */
+            reason: "not_generated" | "missing" | "invalid";
         };
         Error: {
             statusCode: number;
@@ -157,6 +204,38 @@ export interface operations {
                 };
             };
             /** @description Unknown experiment */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getTimeline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                ordinal: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Projected events or availability reason */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Timeline"];
+                };
+            };
+            /** @description Unknown slot */
             404: {
                 headers: {
                     [name: string]: unknown;

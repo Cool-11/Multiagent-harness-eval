@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -220,6 +220,54 @@ test('restart imports a finished report and never dispatches an interrupted clai
   assert.deepEqual(await readdir(join(root, done.id)), ['batch']);
 });
 
+function timeline(id: string, ordinal: string | number) {
+  return fetch(endpoint + '/' + id + '/slots/' + ordinal + '/timeline');
+}
+
+test('timeline lookup limits paths and only projects verified event fields', async () => {
+  await post('trace');
+  const job = (await claim(pool))!;
+  const { id } = job;
+  const other = (await (await post('other')).json()).id;
+  for (const n of ['0', '-1', '1.5', '3', '01', '..%2F001', '999999999999999']) {
+    assert.equal((await timeline(id, n)).status, 404);
+  }
+  assert.equal((await timeline(randomUUID(), 1)).status, 404);
+  await saveReport(id, finishedReport());
+  await importReport(pool, root, job);
+  await restart();
+  const before = await get(id);
+  const dir = join(root, id, 'batch', '001');
+  await mkdir(dir);
+  const file = join(dir, 'timeline.json');
+  const read = async () => {
+    const response = await timeline(id, 1);
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  assert.equal((await read()).reason, 'missing');
+  await writeFile(file, '{');
+  assert.equal((await read()).reason, 'invalid');
+  const event = { seq: 1, kind: 'turn.started', source_line: 2, start_line: null,
+    duration_ms: null, status: null, tool: null, call_id: null };
+  const diagnostic = { code: 'invalid_json', source_line: 1 };
+  for (const bad of [{ kind: '/host' }, { call_id: 'secret' }, { seq: 5 }, { tool: 'credential' }]) {
+    await writeFile(file, JSON.stringify({ events: [{ ...event, ...bad }], diagnostics: [] }));
+    assert.equal((await read()).reason, 'invalid');
+  }
+  await writeFile(file, JSON.stringify({
+    events: [{ ...event, command: 'secret' }], diagnostics: [{ ...diagnostic, raw: '/host' }],
+  }));
+  assert.deepEqual(await read(), {
+    id, ordinal: 1, availability: 'available', events: [event], diagnostics: [diagnostic],
+  });
+  await symlink(dir, join(root, id, 'batch', '002'), 'junction');
+  assert.equal((await (await timeline(id, 2)).json()).reason, 'invalid');
+  assert.deepEqual(await get(id), before);
+  await finished(other);
+  assert.equal((await (await timeline(other, 1)).json()).id, other);
+});
+
 test('Python batch: example, budget block and timeout survive restart and replay', async () => {
   await restart();
   const items = [
@@ -255,6 +303,12 @@ test('Python batch: example, budget block and timeout survive restart and replay
   assert.equal(timeout.slots[0].score, null);
   assert.equal(timeout.slots[1].state, 'paused');
   assert.equal(timeout.slots[1].score, null);
+  const trace = await (await timeline(ids[0], 2)).json();
+  assert.equal(trace.availability, 'available');
+  assert.equal(trace.events[3].status, 'success');
+  assert.equal(trace.events[3].start_line, 3);
+  assert.equal((await (await timeline(ids[1], 1)).json()).reason, 'not_generated');
+  assert.equal((await (await timeline(ids[2], 1)).json()).reason, 'not_generated');
   await restart();
   for (const [i, [key, plan]] of items.entries()) {
     assert.deepEqual(await (await post(key, plan)).json(), { id: ids[i] });

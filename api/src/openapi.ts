@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { z } from 'zod';
 import { accepted, experiment, planSchema, requestKey } from './contract';
+import { timelineSchema } from './timeline';
 
 function schema(value: z.ZodType) {
   const { $schema, ...json } = z.toJSONSchema(value);
@@ -13,7 +14,7 @@ function content(name: string) {
 
 export const openapi = {
   openapi: '3.1.0',
-  info: { title: 'Local simulation API', version: '1.0.0' },
+  info: { title: 'Local simulation API', version: '1.1.0' },
   paths: {
     '/api/v1/experiments': {
       post: {
@@ -39,12 +40,26 @@ export const openapi = {
         },
       },
     },
+    '/api/v1/experiments/{id}/slots/{ordinal}/timeline': {
+      get: {
+        operationId: 'getTimeline',
+        parameters: [
+          { in: 'path', name: 'id', required: true, schema: schema(z.uuid()) },
+          { in: 'path', name: 'ordinal', required: true, schema: schema(z.int().positive()) },
+        ],
+        responses: {
+          200: { description: 'Projected events or availability reason', content: content('Timeline') },
+          404: { description: 'Unknown slot', content: content('Error') },
+        },
+      },
+    },
   },
   components: {
     schemas: {
       Plan: schema(planSchema),
       Accepted: schema(accepted),
       Experiment: schema(experiment),
+      Timeline: schema(timelineSchema),
       Error: schema(z.object({ statusCode: z.int(), message: z.string(), error: z.string().optional() })),
     },
   },

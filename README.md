@@ -47,7 +47,7 @@ Windows 上 npm 版 DSH 0.3.0-rc.2 声明 Node 版本为 `^24.22.3 || >=26.13.1`
 
 平台 API 使用 Node.js + NestJS + TypeScript，实验与运行记录存入 PostgreSQL。现有 Python 执行器继续负责模拟调用、批次预算、轨迹解析和判分。
 
-可以通过 API 创建模拟实验，关闭页面后仍能按实验编号找回每一场的状态、费用和评分。React 创建表单和结果页留到第五阶段。见[模拟实验规约](openspec/specs/simulation-api/spec.md)和[第四阶段设计归档](openspec/changes/archive/2026-12-27-manage-simulated-experiments/design.md)。
+可以在 [React 工作台](#第五阶段--react-模拟实验工作台)创建实验，关闭页面后按编号恢复每场的状态、费用、评分和轨迹。见[模拟实验 API 规约](openspec/specs/simulation-api/spec.md)、[前端规约](openspec/specs/simulation-web/spec.md)和[第五阶段设计归档](openspec/changes/archive/2026-12-27-build-simulation-workbench/design.md)。
 
 ## 按阶段交付
 
@@ -55,7 +55,7 @@ Windows 上 npm 版 DSH 0.3.0-rc.2 声明 Node 版本为 `^24.22.3 || >=26.13.1`
 2. [ ] [公开题库和七维度取证](benchmarks/README.md)。regex-log 已完成原生评分器校准，可用 `python -m regex_log` 复现。其他题与产品实测待开展。
 3. [x] 统一执行协议和模拟执行器，限定批次预算、保留每场证据。暂不接入真实模型。
 4. [x] 用 NestJS 与 PostgreSQL 实现模拟实验创建、幂等提交、执行与查询。
-5. [ ] 用 React + TypeScript 实现创建表单和结果页，联动展示轨迹与评分。
+5. [x] 用 React + TypeScript 实现创建表单和结果页，联动展示轨迹与评分。
 6. [ ] 接入 Pi、OpenCode、Claude Code，核对同模型比较条件。
 7. [ ] 验证并发、成本、异常恢复，独立压测平台。
 8. [ ] 打包离线复现环境，生成经过检查的公开演示。
@@ -117,6 +117,47 @@ Invoke-RestMethod -Uri "$url/$($job.id)" | ConvertTo-Json -Depth 5
 本机服务使用一个活动后台执行器。原始计划和批次报告保存在 `runs/experiments/<id>/`，接口不返回宿主机路径。仅运行固定的 Python 本地模拟入口，无真实模型调用。服务未提供用户认证，请仅在本机使用。
 
 在 `api/` 下设置 `$env:TEST_DATABASE_URL` 指向可创建 schema 的 PostgreSQL 测试库，执行 `npm test`。测试在独立随机 schema 和临时运行目录中执行，结束后清理。接口变更时运行 `npm run openapi` 重新生成 [OpenAPI 3.1 契约](api/openapi.json)和[前端 TypeScript 类型](api/client.d.ts)。测试会检查两份文件与实际响应是否一致。
+
+## 第五阶段 · React 模拟实验工作台
+
+先按第四阶段的步骤启动 PostgreSQL 和 NestJS。如果已有旧版 API，先在 `api/` 运行 `npm run build` 并重启。使用 Node.js 22.12 以上版本，另开一个 PowerShell 终端，从仓库根目录运行。
+
+```powershell
+Set-Location web
+npm ci
+npm run dev
+```
+
+打开 [本机工作台](http://127.0.0.1:5173/)。Vite 将 `/api` 代理到本机 3000 端口。若 API 更换端口，启动前设置 `$env:API_PORT`。无需模型密钥。
+
+如果沿用第四阶段示例创建的 `eval-postgres` 容器，可在重启电脑后从仓库根目录恢复 API。先启动 Docker Desktop，运行以下命令，再在另一个终端运行 `npm --prefix web run dev`。
+
+```powershell
+docker start eval-postgres
+$env:DATABASE_URL = "postgresql://postgres:$(docker exec eval-postgres printenv POSTGRES_PASSWORD)@127.0.0.1:55432/eval"
+npm --prefix api start
+```
+
+1. 选择标准样例，按需编辑预算和场次，点击「创建实验」。等待报告时页面自动轮询。提交结果未确认时在原标签页重试，会沿用原请求键和计划。
+2. 点击第二场或用键盘选择，观察工具修改成功、独立评分 0 分。批次共结算 4000 微元，实付 0。复制链接包含所选场次，也可以在首页粘贴实验 ID。链接只适用于运行相同本机服务的环境。
+3. 新建实验时可切换到超时暂停或预算拦截。超时样例保留 4000 微元，第二场暂停。预算 3999 微元时两场都被拦截。未评分和待核对金额不会显示成 0。
+
+`GET /api/v1/experiments/{id}/slots/{ordinal}/timeline` 按场次读取已生成的结构化事件和诊断，序号从 1 开始。未生成、缺失或校验失败时分别返回 `not_generated`、`missing`、`invalid`。轨迹文件仅从本机实验目录读取，文件上限 1 MiB。接口不提供原始日志或工作目录，轨迹不可用时保留已有分数和费用。
+
+### 验收
+
+在根目录配置 `$env:TEST_DATABASE_URL` 指向可创建 schema 的独立 PostgreSQL 测试库。安装前后端依赖后执行以下命令。首次使用 Playwright 时在 `web/` 运行 `npx playwright install chromium`，已有 Chromium 时也可以将 `$env:CHROMIUM_PATH` 设置为可执行文件的完整路径。
+
+```powershell
+python -m unittest discover -s tests
+npm --prefix api test
+npm --prefix web test
+npm --prefix web run build
+npm --prefix web run e2e
+openspec validate --all --strict --no-interactive
+```
+
+浏览器测试自动启动本机 3015 端口的测试 API 和 4175 端口的前端，使用随机 schema 和临时报告目录，结束后清理。可选的 `E2E_SCREENSHOTS` 环境变量可指向 `runs/` 下的绝对目录保存界面截图。
 
 ## 开发流程
 
