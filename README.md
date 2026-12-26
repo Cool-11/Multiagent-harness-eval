@@ -43,13 +43,19 @@ Codex 示例中，首个命令进程已结束但退出码为 1，第二个退出
 
 Windows 上 npm 版 DSH 0.3.0-rc.2 声明 Node 版本为 `^24.22.3 || >=26.13.1`。在存在多套 Node 的终端里，可用 `.\tools\dsh.ps1 --version` 和 `.\tools\dsh.ps1 --profile headless --help`。脚本从当前 PATH 选择满足范围的 Node，只在子进程启动期间调整查找顺序。普通终端若找不到兼容版本会明确报错。
 
+## TypeScript 全栈路线
+
+平台 API 使用 Node.js + NestJS + TypeScript，实验与运行记录存入 PostgreSQL。现有 Python 执行器继续负责模拟调用、批次预算、轨迹解析和判分。
+
+可以通过 API 创建模拟实验，关闭页面后仍能按实验编号找回每一场的状态、费用和评分。React 创建表单和结果页留到第五阶段。见[模拟实验规约](openspec/specs/simulation-api/spec.md)和[第四阶段设计归档](openspec/changes/archive/2026-12-27-manage-simulated-experiments/design.md)。
+
 ## 按阶段交付
 
 1. [x] Codex 与 DSH 轨迹解析、工具关联、异常诊断及离线报告。
 2. [ ] [公开题库和七维度取证](benchmarks/README.md)。regex-log 已完成原生评分器校准，可用 `python -m regex_log` 复现。其他题与产品实测待开展。
 3. [x] 统一执行协议和模拟执行器，限定批次预算、保留每场证据。暂不接入真实模型。
-4. [ ] 增加后端与数据库，处理幂等、版本和复核。
-5. [ ] 用 Web 界面联动展示轨迹与评分。
+4. [x] 用 NestJS 与 PostgreSQL 实现模拟实验创建、幂等提交、执行与查询。
+5. [ ] 用 React + TypeScript 实现创建表单和结果页，联动展示轨迹与评分。
 6. [ ] 接入 Pi、OpenCode、Claude Code，核对同模型比较条件。
 7. [ ] 验证并发、成本、异常恢复，独立压测平台。
 8. [ ] 打包离线复现环境，生成经过检查的公开演示。
@@ -78,6 +84,39 @@ python -m execute --output runs/budget-demo
 可选 `python -m execute --plan examples/mock.json --output runs/docker-demo --docker` 使用[第二阶段官方验证器](benchmarks/README.md)，需要 Docker 和联网安装评分依赖。模拟答案只为本地样本设计，官方评分可以是 0。两种报告均标记 product_run=false，禁止纳入真实产品横评。
 
 限额范围为单个输出目录内的串行批次。每场模拟一次模型请求。timeout_ms 对照模拟耗时，未实现真实进程强制终止。不同目录互不共享额度。接入真实 CLI 前仍需实现请求级拦截、服务端用量核对和跨批次限额。
+
+## 第四阶段 · 本机模拟实验 API
+
+需要 Node.js 22 以上、可从 PATH 运行的 Python 3.10 以上和 PostgreSQL。以下 PowerShell 命令从仓库根目录开始。示例用 Docker 启动仅监听本机的 PostgreSQL 16，数据保存在命名卷中。已有数据库时可直接设置 `DATABASE_URL`。
+
+```powershell
+$env:POSTGRES_PASSWORD = [guid]::NewGuid().ToString('N')
+docker run -d --name eval-postgres -e POSTGRES_PASSWORD -e POSTGRES_DB=eval -p 127.0.0.1:55432:5432 -v eval-pgdata:/var/lib/postgresql/data postgres:16-alpine
+$env:DATABASE_URL = "postgresql://postgres:$($env:POSTGRES_PASSWORD)@127.0.0.1:55432/eval"
+Set-Location api
+npm ci
+npm run migrate
+npm start
+```
+
+首次启动后在本地保管连接串，重启时沿用同一数据库和密码。在 `api/` 中运行 `npm start` 启动服务，默认监听 `127.0.0.1:3000`。修改代码后先运行 `npm run build`。另开一个终端，从仓库根目录提交[标准计划](examples/mock.json)并查询结果。
+
+```powershell
+$url = 'http://127.0.0.1:3000/api/v1/experiments'
+$headers = @{ 'Idempotency-Key' = 'demo-001' }
+$plan = Get-Content -Raw -Encoding utf8 examples/mock.json
+$job = Invoke-RestMethod -Method Post -Uri $url -Headers $headers -ContentType 'application/json' -Body $plan
+$job.id
+Invoke-RestMethod -Uri "$url/$($job.id)" | ConvertTo-Json -Depth 5
+```
+
+- POST 返回 202 和实验 ID。相同请求键与计划重发会得到原 ID。字段顺序无关，场次顺序保留。同键不同计划返回 409。缺少请求键、非法计划或额外字段返回 400。要新跑一批，请更换请求键。
+- GET 按编号查询，未找到返回 404。若仍是 `queued` 或 `running`，稍后重复查询。标准计划最终为 `completed`，按序得 1 和 0 分，模拟结算 4000 微元，实付 0，`product_run=false`。预算拦截可得到 `partial`，未评分为 `null`。
+- 将 `cases` 改成 `["timeout", "pass"]` 时，第一场待核对，第二场暂停，预留 4000 微元。Python 退出码 2 仍会导入完整报告。若缺少可信完成报告，实验标记为 `needs_review`，未知的调用次数与费用保留为 `null`。重启只复核已领取实验的报告，不重新发射。
+
+本机服务使用一个活动后台执行器。原始计划和批次报告保存在 `runs/experiments/<id>/`，接口不返回宿主机路径。仅运行固定的 Python 本地模拟入口，无真实模型调用。服务未提供用户认证，请仅在本机使用。
+
+在 `api/` 下设置 `$env:TEST_DATABASE_URL` 指向可创建 schema 的 PostgreSQL 测试库，执行 `npm test`。测试在独立随机 schema 和临时运行目录中执行，结束后清理。接口变更时运行 `npm run openapi` 重新生成 [OpenAPI 3.1 契约](api/openapi.json)和[前端 TypeScript 类型](api/client.d.ts)。测试会检查两份文件与实际响应是否一致。
 
 ## 开发流程
 

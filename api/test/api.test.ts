@@ -1,0 +1,263 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, afterEach, before, beforeEach, test } from 'node:test';
+import { INestApplication } from '@nestjs/common';
+import { Pool } from 'pg';
+import type { operations } from '../client';
+import { createApp } from '../src/app';
+import { accepted, experiment } from '../src/contract';
+import { database, migrate } from '../src/migrate';
+import { openapi } from '../src/openapi';
+import { claim, importReport } from '../src/queue';
+
+type Submit = operations['submitExperiment'];
+type Accepted = Submit['responses'][202]['content']['application/json'];
+type Experiment = operations['getExperiment']['responses'][200]['content']['application/json'];
+const example: Submit['requestBody']['content']['application/json'] =
+  JSON.parse(readFileSync('../examples/mock.json', 'utf8'));
+const admin = database(process.env.TEST_DATABASE_URL);
+const schema = 'test_' + randomUUID().replaceAll('-', '');
+const pool = new Pool({
+  connectionString: process.env.TEST_DATABASE_URL,
+  options: '-c search_path=' + schema,
+});
+let app: INestApplication;
+let endpoint: string;
+let root: string;
+
+async function start(worker = false) {
+  app = await createApp(pool, worker ? root : undefined);
+  await app.listen(0, '127.0.0.1');
+  endpoint = (await app.getUrl()) + '/api/v1/experiments';
+}
+
+before(async () => {
+  root = await mkdtemp(join(tmpdir(), 'experiments-'));
+  await admin.query('CREATE SCHEMA ' + schema);
+  await migrate(pool);
+});
+
+beforeEach(async () => {
+  await admin.query('TRUNCATE ' + schema + '.experiment_slots, ' + schema + '.experiments');
+  await start();
+});
+
+afterEach(async () => { await app.close(); });
+
+after(async () => {
+  await pool.end();
+  await admin.query('DROP SCHEMA ' + schema + ' CASCADE');
+  await admin.end();
+  await rm(root, { recursive: true, force: true });
+});
+
+function post(key: string, plan: unknown = example) {
+  return fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+    body: JSON.stringify(plan),
+  });
+}
+
+test('published API contract matches the service schemas', () => {
+  assert.deepEqual(JSON.parse(readFileSync('openapi.json', 'utf8')), openapi);
+});
+
+test('concurrent submissions with reordered fields return one experiment', async () => {
+  const reordered = Object.fromEntries(Object.entries(example).reverse());
+  const responses = await Promise.all([post('same'), post('same', reordered)]);
+  for (const response of responses) assert.equal(response.status, 202);
+  const [first, second]: Accepted[] = await Promise.all(
+    responses.map(async r => accepted.parse(await r.json())),
+  );
+  assert.match(first.id, /^[a-f0-9-]{36}$/);
+  assert.deepEqual(second, first);
+});
+
+test('reusing a key for a different ordered plan returns 409', async () => {
+  const original = await post('conflict');
+  assert.equal(original.status, 202);
+  assert.equal((await post('conflict', { ...example, cases: ['wrong', 'retry'] })).status, 409);
+  assert.deepEqual(await (await post('conflict')).json(), await original.json());
+});
+
+test('invalid inputs do not consume the key', async () => {
+  assert.equal((await post('')).status, 400);
+  for (const patch of [
+    { model: 'real' }, { command: 'echo' }, { cwd: '/' }, { docker: true }, { api_key: 'x' },
+    { max_calls: false }, { budget_micro_cny: -1 }, { timeout_ms: 0.1 }, { cases: [] },
+    { cases: ['unknown'] }, { input_price: 0 }, { output_limit: 2 ** 53 },
+  ]) {
+    assert.equal((await post('invalid', { ...example, ...patch })).status, 400);
+  }
+  assert.equal((await post('invalid')).status, 202);
+});
+
+async function get(id: string): Promise<Experiment> {
+  const response = await fetch(endpoint + '/' + id);
+  assert.equal(response.status, 200);
+  return experiment.parse(await response.json());
+}
+
+test('lookup preserves the original ordered slots, including repeated cases', async () => {
+  const plan = { ...example, cases: ['wrong', 'pass', 'wrong'] };
+  const { id } = await (await post('lookup', plan)).json();
+  await Promise.all([post('lookup', plan), post('lookup', plan)]);
+  assert.equal((await post('lookup', example)).status, 409);
+  assert.deepEqual(await get(id), {
+    id, status: 'queued', product_run: false, paid_micro_cny: 0,
+    budget_micro_cny: 6000, held_micro_cny: 0, spent_micro_cny: 0, calls: 0,
+    slots: plan.cases.map((name, index) => ({
+      ordinal: index + 1, case: name, state: 'queued',
+      score: null, reason: null, spent_micro_cny: null,
+    })),
+  });
+  assert.equal((await fetch(endpoint + '/' + randomUUID())).status, 404);
+  assert.equal((await fetch(endpoint + '/invalid')).status, 404);
+});
+
+test('a concurrent replay produces only one claim, even across workers', async () => {
+  const [a, b] = await Promise.all([post('claim'), post('claim')]);
+  const { id } = await a.json();
+  assert.equal((await b.json()).id, id);
+  const claimed = await Promise.all([claim(pool), claim(pool)]);
+  assert.deepEqual(claimed.filter(Boolean), [{ id, plan: example }]);
+  assert.equal((await get(id)).status, 'running');
+  assert.equal(await claim(pool), undefined);
+});
+
+function finishedReport() {
+  return {
+    version: 1, plan: example, verifier: 'local', agent: 'mock', task: 'regex-log',
+    product_run: false, paid_micro_cny: 0, finished_at: '2026-12-26T07:32:10.502374+00:00',
+    status: 'partial', calls: 2, held_micro_cny: 0, spent_micro_cny: 4000,
+    slots: [
+      { id: '001', case: 'retry', state: 'verification_error', score: null,
+        spent_micro_cny: 2000, reason: 'ValueError' },
+      { id: '002', case: 'wrong', state: 'scored', score: 0, spent_micro_cny: 2000 },
+    ],
+  };
+}
+
+async function saveReport(id: string, data: unknown) {
+  const path = join(root, id, 'batch');
+  await mkdir(path, { recursive: true });
+  await writeFile(join(path, 'report.json'), JSON.stringify(data));
+}
+
+test('import distinguishes an ungraded, settled call from a real zero', async () => {
+  await post('partial');
+  const job = (await claim(pool))!;
+  await saveReport(job.id, finishedReport());
+  await importReport(pool, root, job);
+  const result = await get(job.id);
+  assert.equal(result.status, 'partial');
+  assert.equal(result.spent_micro_cny, 4000);
+  assert.equal(result.slots[0].score, null);
+  assert.equal(result.slots[0].spent_micro_cny, 2000);
+  assert.equal(result.slots[1].score, 0);
+});
+
+test('missing, interrupted or inconsistent reports require review without redispatch', async () => {
+  const valid = finishedReport();
+  const [first, second] = valid.slots;
+  const samples = [
+    undefined, { ...valid, finished_at: undefined }, { ...valid, product_run: true },
+    { ...valid, paid_micro_cny: 1 }, { ...valid, agent: 'other' },
+    { ...valid, plan: { ...example, max_calls: 0 } },
+    { ...valid, slots: [second, first] },
+    { ...valid, slots: [first, { ...second, score: null }] },
+    { ...valid, slots: [first, { ...second, score: undefined }] },
+    { ...valid, slots: [first, { ...second, reason: '/host/path' }] },
+    { ...valid, status: 'completed' }, { ...valid, held_micro_cny: 4000 },
+    { ...valid, calls: 0 }, { ...valid, spent_micro_cny: 100 },
+  ];
+  for (const [i, sample] of samples.entries()) {
+    await post('interrupted-' + i);
+    const job = (await claim(pool))!;
+    if (sample) await saveReport(job.id, sample);
+    await importReport(pool, root, job);
+    const view = await get(job.id);
+    assert.equal(view.status, 'needs_review', 'sample ' + i);
+    assert.equal(view.held_micro_cny, null);
+    assert.equal(view.slots[1].score, null);
+    assert.equal(await claim(pool), undefined);
+  }
+});
+
+async function restart() {
+  await app.close();
+  await start(true);
+}
+
+async function finished(id: string) {
+  const end = Date.now() + 10000;
+  do {
+    const result = await get(id);
+    if (!['queued', 'running'].includes(result.status)) return result;
+    await delay(50);
+  } while (Date.now() < end);
+  assert.fail('No terminal result for ' + id);
+}
+
+test('restart imports a finished report and never dispatches an interrupted claim', async () => {
+  await post('recover');
+  const done = (await claim(pool))!;
+  await saveReport(done.id, finishedReport());
+  await post('lost');
+  const lost = (await claim(pool))!;
+  await restart();
+  assert.equal((await finished(done.id)).slots[1].score, 0);
+  assert.equal((await finished(lost.id)).status, 'needs_review');
+  await restart();
+  assert.equal((await get(lost.id)).status, 'needs_review');
+  assert.ok(!(await readdir(root)).includes(lost.id));
+  assert.deepEqual(await readdir(join(root, done.id)), ['batch']);
+});
+
+test('Python batch: example, budget block and timeout survive restart and replay', async () => {
+  await restart();
+  const items = [
+    ['example', example],
+    ['block', { ...example, budget_micro_cny: 3999 }],
+    ['timeout', { ...example, cases: ['timeout', 'pass'] }],
+  ] as const;
+  const ids = await Promise.all(items.map(async ([key, plan]) => {
+    const response = await post(key, plan);
+    assert.equal(response.status, 202);
+    return accepted.parse(await response.json()).id;
+  }));
+  const results = await Promise.all(ids.map(finished));
+  const [standard, blocked, timeout] = results;
+  assert.deepEqual(standard, {
+    id: ids[0], status: 'completed', product_run: false, paid_micro_cny: 0,
+    calls: 2, budget_micro_cny: 6000, spent_micro_cny: 4000, held_micro_cny: 0,
+    slots: [
+      { ordinal: 1, case: 'retry', state: 'scored', score: 1, reason: null, spent_micro_cny: 2000 },
+      { ordinal: 2, case: 'wrong', state: 'scored', score: 0, reason: null, spent_micro_cny: 2000 },
+    ],
+  });
+  assert.equal(blocked.status, 'partial');
+  assert.equal(blocked.calls, 0);
+  assert.equal(blocked.spent_micro_cny, 0);
+  assert.equal(blocked.slots[0].reason, 'budget');
+  assert.equal(blocked.slots[0].score, null);
+  assert.equal(timeout.status, 'needs_review');
+  assert.equal(timeout.held_micro_cny, 4000);
+  assert.equal(timeout.spent_micro_cny, 0);
+  assert.equal(timeout.calls, 1);
+  assert.equal(timeout.slots[0].state, 'needs_review');
+  assert.equal(timeout.slots[0].score, null);
+  assert.equal(timeout.slots[1].state, 'paused');
+  assert.equal(timeout.slots[1].score, null);
+  await restart();
+  for (const [i, [key, plan]] of items.entries()) {
+    assert.deepEqual(await (await post(key, plan)).json(), { id: ids[i] });
+    assert.deepEqual(await get(ids[i]), results[i]);
+  }
+});

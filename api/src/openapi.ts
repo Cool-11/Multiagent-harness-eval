@@ -1,0 +1,55 @@
+import { writeFileSync } from 'node:fs';
+import { z } from 'zod';
+import { accepted, experiment, planSchema, requestKey } from './contract';
+
+function schema(value: z.ZodType) {
+  const { $schema, ...json } = z.toJSONSchema(value);
+  return json;
+}
+
+function content(name: string) {
+  return { 'application/json': { schema: { $ref: '#/components/schemas/' + name } } };
+}
+
+export const openapi = {
+  openapi: '3.1.0',
+  info: { title: 'Local simulation API', version: '1.0.0' },
+  paths: {
+    '/api/v1/experiments': {
+      post: {
+        operationId: 'submitExperiment',
+        parameters: [{
+          in: 'header', name: 'Idempotency-Key', required: true, schema: schema(requestKey),
+        }],
+        requestBody: { required: true, content: content('Plan') },
+        responses: {
+          202: { description: 'Accepted or replayed', content: content('Accepted') },
+          400: { description: 'Invalid key or plan', content: content('Error') },
+          409: { description: 'Key already used for another plan', content: content('Error') },
+        },
+      },
+    },
+    '/api/v1/experiments/{id}': {
+      get: {
+        operationId: 'getExperiment',
+        parameters: [{ in: 'path', name: 'id', required: true, schema: schema(z.uuid()) }],
+        responses: {
+          200: { description: 'Ordered slots and batch totals in micro-CNY', content: content('Experiment') },
+          404: { description: 'Unknown experiment', content: content('Error') },
+        },
+      },
+    },
+  },
+  components: {
+    schemas: {
+      Plan: schema(planSchema),
+      Accepted: schema(accepted),
+      Experiment: schema(experiment),
+      Error: schema(z.object({ statusCode: z.int(), message: z.string(), error: z.string().optional() })),
+    },
+  },
+};
+
+if (require.main === module) {
+  writeFileSync('openapi.json', JSON.stringify(openapi, null, 2) + '\n');
+}
