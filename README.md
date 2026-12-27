@@ -161,4 +161,8 @@ openspec validate --all --strict --no-interactive
 
 ## 开发流程
 
+[GitHub Actions](https://github.com/Cool-11/Multiagent-harness-eval/actions/workflows/ci-cd.yml) 在 PR、推送 main、推送 v 开头的版本标签或手动触发时运行。检查覆盖 Python、OpenSpec、PostgreSQL、OpenAPI、React 构建和 Chromium 端到端测试。使用合成计划，无需模型凭据。
+
+main 或手动运行成功后可在该次运行的 Artifacts 下载构建包和 SHA-256 校验文件，保留 14 天。版本标签通过同样检查后自动发布 GitHub Release。包内含源码、API 编译产物和前端静态资源，解压后按本机启动说明安装依赖并连接 PostgreSQL。工作流不对公网开放本机 API。
+
 使用 OpenSpec 管理行为变更。先写验收场景与失败测试，完成实现后运行单元测试、示例和 `openspec validate --all --strict --no-interactive`，检查无敏感材料后归档。运行离线回放无需安装 OpenSpec。

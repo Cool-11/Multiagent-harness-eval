@@ -1,0 +1,106 @@
+name: Verify and deliver
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: simulation_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d simulation_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:ci-only@127.0.0.1:5432/simulation_test
+      OPENSPEC_TELEMETRY: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            api/package-lock.json
+            web/package-lock.json
+      - name: Python and OpenSpec
+        run: |
+          python -m unittest discover -s tests -v
+          npx --yes @fission-ai/openspec@1.13.1 validate --all --strict --no-interactive
+      - name: API, PostgreSQL and OpenAPI
+        working-directory: api
+        run: |
+          npm ci
+          npm test
+      - name: React, type checks and production build
+        working-directory: web
+        run: |
+          npm ci
+          npm test
+          npm run build
+      - name: Browser integration
+        working-directory: web
+        run: |
+          npx playwright install --with-deps chromium
+          npm run e2e
+      - name: Package and smoke-test the local workbench
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p bundle/api/dist bundle/web
+          git archive HEAD -- README.md ':(top,glob)*.py' benchmarks examples/mock.json api web openspec tests tools | tar -x -C bundle
+          cp -R api/dist/src bundle/api/dist/
+          cp -R web/dist bundle/web/
+          test -s bundle/web/dist/index.html
+          test -s bundle/api/dist/src/main.js
+          (cd bundle && python -B -m execute --plan examples/mock.json --output "$RUNNER_TEMP/check")
+          tar -czf harness-eval.tar.gz -C bundle .
+          sha256sum harness-eval.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name != 'pull_request'
+        with:
+          name: harness-eval-${{ github.sha }}
+          path: |
+            harness-eval.tar.gz
+            SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-eval-${{ github.sha }}
+      - name: Publish the verified version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" harness-eval.tar.gz SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
