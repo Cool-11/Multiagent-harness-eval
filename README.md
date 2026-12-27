@@ -37,9 +37,9 @@ Codex 示例中，首个命令进程已结束但退出码为 1，第二个退出
 | --- | --- | --- |
 | Codex | 0.177.4 | 支持历史 exec 记录 |
 | DSH | 0.3.0-rc.2 | 支持历史 Session v4 |
-| Pi | 1.10.0 | 待接入 |
-| OpenCode | 2.5.1 | 待接入 |
-| Claude Code | 2.1.347 | 待接入 |
+| Pi | 1.10.0 | 已通过本机模拟端点预检 |
+| OpenCode | 2.5.1 | 已通过本机模拟端点预检 |
+| Claude Code | 2.1.347 | 已通过本机模拟端点预检 |
 
 Windows 上 npm 版 DSH 0.3.0-rc.2 声明 Node 版本为 `^24.22.3 || >=26.13.1`。在存在多套 Node 的终端里，可用 `.\tools\dsh.ps1 --version` 和 `.\tools\dsh.ps1 --profile headless --help`。脚本从当前 PATH 选择满足范围的 Node，只在子进程启动期间调整查找顺序。普通终端若找不到兼容版本会明确报错。
 
@@ -56,7 +56,7 @@ Windows 上 npm 版 DSH 0.3.0-rc.2 声明 Node 版本为 `^24.22.3 || >=26.13.1`
 3. [x] 统一执行协议和模拟执行器，限定批次预算、保留每场证据。暂不接入真实模型。
 4. [x] 用 NestJS 与 PostgreSQL 实现模拟实验创建、幂等提交、执行与查询。
 5. [x] 用 React + TypeScript 实现创建表单和结果页，联动展示轨迹与评分。
-6. [ ] 接入 Pi、OpenCode、Claude Code，核对同模型比较条件。
+6. [ ] Pi、OpenCode、Claude Code 已完成本机协议预检和同模型条件核对。真实模型运行及统一任务评分待验证。
 7. [ ] 验证并发、成本、异常恢复，独立压测平台。
 8. [ ] 打包离线复现环境，生成经过检查的公开演示。
 
@@ -158,6 +158,14 @@ openspec validate --all --strict --no-interactive
 ```
 
 浏览器测试自动启动本机 3015 端口的测试 API 和 4175 端口的前端，使用随机 schema 和临时报告目录，结束后清理。可选的 `E2E_SCREENSHOTS` 环境变量可指向 `runs/` 下的绝对目录保存界面截图。
+
+## 第六阶段 · 三款 CLI 接入预检
+
+在可信的本机安装上运行 `python -m preflight`。该命令依次启动 Pi、OpenCode 和 Claude Code，使用三个独立临时目录和仅监听 `127.0.0.1` 的合成 Messages 服务。未安装的 CLI 标为 missing，超时、请求不符合计划或终止证据不足均返回非零退出码。CI 只运行合成协议测试。Web 仍使用原模拟执行器。
+
+预检使用固定的合成标识 `eval-fixture-v1`、假凭据和无工具配置。通过临时 [OpenCode provider](https://opencode.ai/docs/providers/) 和[权限规则](https://opencode.ai/docs/permissions/)、Pi 的 models.json 和 [Claude Code 网关](https://code.claude.com/docs/en/llm-gateway-connect)接入本地服务。每个客户端必须只发一次匹配的请求、返回固定文本、输出对应成功终止事件且正常退出。只在运行时保留原始消息，报告仅记录版本、摘要和结构化检查结果。环境变量隔离无法替代系统级网络沙箱。
+
+2026-12-28 在 Windows 上预检，三款 CLI 的用户消息与模型标识一致，均未携带工具。系统提示、`max_tokens` 和 `thinking` 存在差异。`runs/preflight/<id>/report.json` 中的 `same_model_id` 仅说明合成请求满足标识检查。保持 `comparable=false`、`product_run=false` 和 `score=null`。真实横评还需核对模型服务端版本、权限、参数与预算，并用同一任务的独立评分器验收。
 
 ## 开发流程
 
