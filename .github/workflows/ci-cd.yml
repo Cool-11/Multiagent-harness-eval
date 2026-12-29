@@ -64,18 +64,24 @@ jobs:
         run: |
           npx playwright install --with-deps chromium
           npm run e2e
-      - name: Package and smoke-test the local workbench
-        if: github.event_name != 'pull_request'
+      - name: Package the local workbench
+        shell: bash
         run: |
           mkdir -p bundle/api/dist bundle/web
           git archive HEAD -- README.md ':(top,glob)*.py' benchmarks examples/mock.json api web openspec tests tools | tar -x -C bundle
           cp -R api/dist/src bundle/api/dist/
           cp -R web/dist bundle/web/
-          test -s bundle/web/dist/index.html
-          test -s bundle/api/dist/src/main.js
-          (cd bundle && python -B -m execute --plan examples/mock.json --output "$RUNNER_TEMP/check")
           tar -czf harness-eval.tar.gz -C bundle .
           sha256sum harness-eval.tar.gz > SHA256SUMS
+      - name: Verify checksum and run the packaged mock plan
+        run: |
+          sha256sum -c SHA256SUMS
+          unpacked=$(mktemp -d "$RUNNER_TEMP/workbench.XXXXXX")
+          tar -xzf harness-eval.tar.gz -C "$unpacked"
+          cd "$unpacked"
+          test -s web/dist/index.html
+          test -s api/dist/src/main.js
+          python -B -m execute --plan examples/mock.json --output "$RUNNER_TEMP/check"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name != 'pull_request'
         with:
