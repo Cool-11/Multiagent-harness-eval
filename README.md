@@ -169,7 +169,9 @@ openspec validate --all --strict --no-interactive
 
 ## 开发流程
 
-[GitHub Actions](https://github.com/Cool-11/Multiagent-harness-eval/actions/workflows/ci-cd.yml) 在 PR、推送 main、推送 v 开头的版本标签或手动触发时运行。检查覆盖 Python、OpenSpec、PostgreSQL、OpenAPI、React 构建和 Chromium 端到端测试。使用合成计划，无需模型凭据。
+创建 PR 或向 PR 分支推送新提交时，[GitHub Actions](https://github.com/Cool-11/Multiagent-harness-eval/actions/workflows/ci-cd.yml) 会自动运行 `verify`，并取消同一 PR 上尚未完成的旧检查。合并到 `main` 前，请在 PR 的 Checks 页面确认最新提交已通过 `verify`。
+
+`verify` 依次检查 Python、OpenSpec、PostgreSQL、OpenAPI、React 构建和 Chromium 端到端测试，再打包、校验 SHA-256 并解压，在解压目录检查前后端入口并运行 `examples/mock.json`。该计划无需模型凭据。PR 只验证构建包，不上传或发布。
 
 main 或手动运行成功后可在该次运行的 Artifacts 下载构建包和 SHA-256 校验文件，保留 14 天。版本标签通过同样检查后自动发布 GitHub Release。包内含源码、API 编译产物和前端静态资源，解压后按本机启动说明安装依赖并连接 PostgreSQL。工作流不对公网开放本机 API。
 
