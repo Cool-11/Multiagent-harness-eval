@@ -19,7 +19,7 @@ async function runBatch(root: string, job: Job) {
   try {
     await execute('python', [
       '-E', '-s', join(repo, 'execute.py'), '--plan', plan, '--output', join(folder, 'batch'),
-    ], { cwd: repo, windowsHide: true });
+    ], { cwd: repo, windowsHide: true, timeout: 120000, killSignal: 'SIGKILL' });
   } catch (err) {
     // Python also exits with 2 for complete partial/needs_review reports.
     if ((err as { code?: number }).code !== 2) throw err;
@@ -74,17 +74,25 @@ export class Worker implements OnApplicationBootstrap, OnModuleDestroy {
     const pending = await client.query("SELECT id, plan, plan_digest FROM comparisons WHERE status='running'");
     for (const row of pending.rows) await importComparison(client, this.root, row);
     while (!this.stopping && !disconnected) {
-      const job = await claim(client);
-      if (!job) {
-        if (!await comparisonWork(client, this.root)) await delay(200);
-        continue;
+      const group: Job[] = [];
+      while (group.length < 2 && !this.stopping && !disconnected) {
+        const job = await claim(client);
+        if (!job) break;
+        group.push(job);
       }
-      try {
-        await runBatch(this.root, job);
-      } catch {
-        Logger.warn('Batch interrupted: ' + job.id, 'Worker');
-      }
-      await importReport(client, this.root, job);
+      // Only the offline Python processes run in parallel. Keep the session until both exit.
+      await Promise.all(group.map(async job => {
+        try {
+          await runBatch(this.root, job);
+        } catch {
+          Logger.warn('Batch interrupted: ' + job.id, 'Worker');
+        }
+      }));
+      if (disconnected) return;
+      for (const job of group) await importReport(client, this.root, job);
+      if (this.stopping || disconnected) return;
+      const compared = await comparisonWork(client, this.root);
+      if (!group.length && !compared) await delay(200);
     }
   }
 }

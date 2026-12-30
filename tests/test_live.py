@@ -93,3 +93,23 @@ class LiveTests(unittest.TestCase):
         for name, event in [('pi', dict(type='agent_settled', aborted=False)),
                             ('claude', dict(type='result', subtype='success', result='ok'))]:
             self.assertFalse(terminal(name, json.dumps(event)))
+
+    def test_reject_unverified_or_different_grading_record(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            evidence = folder / 'grade-1111111111'
+            evidence.mkdir()
+            (evidence/'reward.txt').touch()
+            (evidence/'ctrf.json').touch()
+            (folder/'regex.txt').write_bytes(b'data')
+            row = dict(artifact_sha256=live.regex_log.sha(b'data'), score=0, evidence=evidence.name)
+            record = dict(input_sha256=row['artifact_sha256'], upstream_score=0,
+                          status='scored', sample=evidence.name)
+            with patch.object(live.regex_log, 'read_score', return_value=0):
+                for change in ({'sample':'other'}, {'status':'error'}, {'upstream_score':1}, {'input_sha256':'0'*64}):
+                    (evidence/'result.json').write_text(json.dumps(dict(record, **change)))
+                    with self.assertRaises(ValueError):
+                        live.verified_artifact(folder, row)
+                (evidence/'result.json').write_text(json.dumps(record))
+                self.assertEqual(live.verified_artifact(folder, row), b'data')

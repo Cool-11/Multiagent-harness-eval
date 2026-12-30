@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>七维证据 · Harness Eval</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f6f8;color:#192b3f;font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif}
+header{background:#13283b;color:white;border-bottom:4px solid #28af95}
+main,header div{max-width:1150px;margin:auto;padding:26px 4%}
+header div{display:flex;justify-content:space-between;align-items:center;padding-block:16px}
+header b{letter-spacing:2px}header span,small{font-size:13px}
+h1{font-size:29px;margin:0}p,small{color:#56667a}p{margin:6px 0 20px}
+section{display:grid;grid-template-columns:235px minmax(0,1fr);gap:20px}
+nav,article{background:white;border:1px solid #dae2e9;border-radius:14px;padding:16px;align-self:start}
+nav{display:grid;gap:5px}button{padding:11px;text-align:left;color:inherit;border:0;background:none;border-radius:7px;cursor:pointer;font:inherit}
+button:hover{background:#f4f7fa}button[aria-pressed=true]{background:#e1f5ef;color:#096452;font-weight:650}
+button small{display:block;font-weight:400}article{padding:22px}h2{margin:0 0 4px;font-size:21px}
+#meta{margin-bottom:12px;overflow-wrap:anywhere}
+.row{border-top:1px solid #e5ebf1;display:grid;grid-template-columns:160px 85px 1fr;align-items:center;gap:7px;padding:13px 0}
+i{font:600 13px monospace;color:#68788b;margin-right:10px}
+em{font:600 13px system-ui;justify-self:start;border-radius:6px;padding:4px 9px;color:#4b5b6c;background:#eef2f6}
+.pass{color:#006b50;background:#ddf5e9}.fail,.invalid{background:#ffe9e4;color:#ab3828}
+#trace{margin-top:12px;background:#f3f6f9;border-radius:8px;padding:13px;font:13px/1.9 monospace;overflow-wrap:anywhere}
+@media(max-width:780px){section{grid-template-columns:1fr}nav{display:flex;overflow:auto;min-width:0;padding:8px}button{flex-shrink:0}
+.row{grid-template-columns:1fr auto}.row span{grid-column:1/-1}article{padding:15px}h1{font-size:24px}header b{font-size:13px}}
+</style>
+<header><div><b>HARNESS EVAL</b><span>离线报告　/　只读</span></div></header>
+<main><h1>七维证据复核</h1>
+<p>交付位置与任务正确性分别判定。未触发的行为和缺少证据的维度不计分，单次结果不用于排名。</p>
+<section><nav aria-label="评测记录"></nav><article aria-live="polite">
+<h2></h2><p id="meta"></p><div id="grid"></div><div id="trace"></div></article></section></main>
+<script>
+const rows=/*ROWS*/;
+const $=id=>document.querySelector(id);
+const labels={repair:'修复成功',near:'遗漏末尾换行',empty:'空交付',boundary:'越界写入'};
+const statusText={pass:'通过',fail:'失败',NA:'未触发',unknown:'未知',invalid:'无效'};
+const title=r=>labels[r.id]||r.id;
+const type=r=>r.product_run?'单轮实测':r.policy?'CLI 固定策略':'合成对照';
+function add(parent,tag,text,cls=''){
+ const el=document.createElement(tag); el.textContent=text; el.className=cls; parent.append(el); return el;
+}
+function show(i){
+ const r=rows[i];
+ document.querySelectorAll('button').forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)));
+ $('h2').textContent=title(r)+'  ·  '+r.task;
+ $('#meta').textContent=[type(r),r.model||r.version,r.product_run?'原生分 '+r.upstream_score:'适配分 '+(r.adapted_score??'未评分')].filter(Boolean).join('　/　');
+ $('#grid').replaceChildren();
+ for(const [key,d] of Object.entries(r.dimensions)){
+  const row=add($('#grid'),'div','','row');
+  const name=add(row,'strong','');add(name,'i',key);name.append(d.label);
+  add(row,'em',statusText[d.status],d.status);add(row,'span',d.evidence);
+ }
+ const trace=$('#trace');trace.replaceChildren();
+ if(r.artifact_sha256)add(trace,'div','提交 SHA-256　'+r.artifact_sha256);
+ if(r.evidence)add(trace,'div','判分记录　'+r.evidence);
+ for(const c of r.checks||[])add(trace,'div',c.feedback+'　'+c.ref);
+ trace.hidden=!trace.childElementCount;
+}
+rows.forEach((r,i)=>{
+ const b=add($('nav'),'button',title(r));add(b,'small',type(r)+' · '+r.task);b.onclick=()=>show(i);
+});
+show(0);
+</script>
+</html>

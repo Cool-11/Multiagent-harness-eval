@@ -52,13 +52,13 @@ Windows 上 npm 版 DSH 0.3.0-rc.2 声明 Node 版本为 `^24.22.3 || >=26.13.1`
 ## 按阶段交付
 
 1. [x] Codex 与 DSH 轨迹解析、工具关联、异常诊断及离线报告。
-2. [ ] [公开题库和七维度取证](benchmarks/README.md)。regex-log 和 InfoOrgBench Recap/mini-002 已完成原生评分器校准。db-wal-recovery 仅校验登记文件，产品实测待开展。
+2. [ ] [公开题库和七维度取证](benchmarks/README.md)。regex-log 和 InfoOrgBench Recap/mini-002 已完成原生评分器校准。已复核五份 regex-log 实测，七维对照样例可重放。跨题产品实测仍待开展。
 3. [x] 统一执行协议和模拟执行器，限定批次预算、保留每场证据。暂不接入真实模型。
 4. [x] 用 NestJS 与 PostgreSQL 实现模拟实验创建、幂等提交、执行与查询。
 5. [x] 用 React + TypeScript 实现创建表单和结果页，联动展示轨迹与评分。
 6. [x] [五款 CLI 离线接入](#6a-多-agent-横评)与[DeepSeek 单题真实试跑](#6b-真实模型评测)已完成。后续真实调用需单独授权。
-7. [ ] 验证并发、成本、异常恢复，独立压测平台。
-8. [ ] 打包离线复现环境，生成经过检查的公开演示。
+7. [x] [模拟批次压测](#第七阶段--模拟队列压测)。双 Worker、幂等、成本与中断恢复已验证。
+8. [x] [离线复现包](#第八阶段--离线交付)。发布合成对照与可交互报告，保留本地私有证据。
 
 ## 第三阶段 · 模拟队列与成本控制
 
@@ -218,6 +218,53 @@ python -m live_eval runs/phase6/deepseek-v41 --export
 如原生判分独立失败，可对原目录使用 `--score`，只处理未评分及判分异常的产物，不调用 Agent。该步骤需要联网安装上游测试依赖。`--export` 的额外样例仅作诊断，依赖[固定 Python 镜像](benchmarks/README.md#infoorgbench-复现)。
 
 真实入口与离线入口隔离。新批次须事先重新确认付费范围，核对[官方模型与时段价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)、余额和校准。仅本机显式 `--live pair` 与 `--live rest` 读取 DEEPSEEK_API_KEY，均需 `--controls` 指向已通过的原生校准目录。先审查双端结果再扩围。预留按高峰估算，结算展示按用量计算的费用估值。所有原始结果、请求摘要和报告保留在被 Git 忽略的 runs/。
+
+## 6C 多轮演练和七维证据
+
+新增本地任务 `dates-v1`。每场在独立无外网容器内，固定策略调用真实 CLI 的写工具。首次提交排序有误，宿主在核对工具回执和文件后检查日期。策略收到排序反馈才修复，并在第二次检查后结束。每次工具调用 ID 独立，最终文件需与最后一次回执一致。文件末尾的单个 LF 由独立判分检查。
+
+```powershell
+# 使用 6A 的同一个本地镜像。输出文件不可已存在。
+$dir = New-Item -ItemType Directory -Path ("runs/review-" + (Get-Date -Format yyyyMMddHHmmss))
+python -m practice --cli --output "$dir/cli.json"
+python -m offline_bundle "$dir/cli.html" --view "$dir/cli.json"
+
+# 可选。在保存了原题缓存和完整实测目录的机器上复核，不调用模型。
+python -m practice --history runs/phase6/deepseek-v41 --output "$dir/history.json"
+python -m offline_bundle "$dir/local.html" --view "$dir/history.json" "$dir/cli.json"
+```
+
+`--cli` 固定策略和 `--stdio` 自定义策略的结果均为适配分。终止消息由平台代发时 D1 与 D7 保持未知。历史 `regex-log` 只保留原生分。两类记录分开展示，不计算综合排名。详见[证据规则和交互协议](benchmarks/README.md#七维离线对照)。
+
+## 第七阶段 · 模拟队列压测
+
+同一 PostgreSQL schema 由一个持锁 Worker 领取，每组最多两个模拟批次并行，组内逐一核对报告。每组结束检查一次 CLI 横评队列，横评仍串行。模拟子进程上限 120 秒。重启后未完成对账的批次保留待复核状态，不自动重跑。各批预算独立，本测试不测真实供应商并发。
+
+```powershell
+# 先按第四阶段设置 TEST_DATABASE_URL，测试新建并清理专属 schema。
+$env:STRESS_BATCHES = '32'
+npm --prefix api run build
+Push-Location api
+try { node --test --test-name-pattern "two workers" dist/test/api.test.js }
+finally { Pop-Location }
+Remove-Item Env:STRESS_BATCHES
+```
+
+每个计划并发提交两次，另模拟一笔已领取且无报告的任务。测试按约 10 ms 轮询，统计从两个 Worker 启动至各批完成的延迟和总吞吐量。默认 8 批，允许 4 至 100 批。延迟包含队列等待，独立于 HTTP 提交耗时。
+
+## 第八阶段 · 离线交付
+
+下载 Actions 产物中的 `offline-demo.zip`，先核对外部 SHA256SUMS，解压后双击 index.html。可切换修复成功、漏换行、空交付和越界写入。演示无需模型、数据库、Docker 或网络。重放需 Python 3.11 或更新版本。
+
+```powershell
+# 在仓库根目录生成新的演示包并从解压目录重放
+$dir = New-Item -ItemType Directory -Path ("runs/demo-" + (Get-Date -Format yyyyMMddHHmmss))
+python -m offline_bundle "$dir/offline-demo.zip"
+python -m zipfile -e "$dir/offline-demo.zip" "$dir/demo"
+python -I -B "$dir/demo/verify.py"
+```
+
+演示包仅包含白名单文件。内部清单用于检测文件变化，不能代替外部来源验证。带 `--view` 的本地报告可能包含历史摘要和运行标识，留在 runs/。完整工作台仍按第四、五阶段配置数据库及依赖。
 
 ## 开发流程
 

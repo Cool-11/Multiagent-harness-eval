@@ -204,6 +204,10 @@ def bridge(proc, agent, ledger, send, prompt, row):
 
 
 def execute(agent, image, ledger, send, prompt, row):
+    return isolated_cli(agent, image, prompt, lambda proc: bridge(proc, agent['id'], ledger, send, prompt, row))
+
+
+def isolated_cli(agent, image, prompt, drive, *, practice=False):
     name = 'live-eval-' + uuid.uuid4().hex
     cmd = ['docker','run','--rm','--pull=never','--name',name,'--network','none','--read-only',
            '--user','65534:65534','--tmpfs','/tmp:exec,size=512m','--tmpfs','/app:size=8m,mode=1777',
@@ -221,9 +225,9 @@ def execute(agent, image, ledger, send, prompt, row):
         timer = Timer(220, cancel)
         timer.start()
         try:
-            proc.stdin.write(json.dumps(dict(prompt=prompt))+'\n')
+            proc.stdin.write(json.dumps(dict(prompt=prompt, practice=practice))+'\n')
             proc.stdin.flush()
-            artifact = bridge(proc, agent['id'], ledger, send, prompt, row)
+            artifact = drive(proc)
             require(proc.wait(timeout=10) == 0, 'CLI failed')
             return artifact
         finally:
@@ -371,6 +375,23 @@ def score(root):
                 print(row['id'],row['state'],row['score'],flush=True)
 
 
+def verified_artifact(directory, row):
+    require(re.fullmatch(r'grade-[0-9a-f]{10}', row['evidence']), 'invalid evidence path')
+    evidence = directory/row['evidence']
+    require(not directory.is_symlink() and not evidence.is_symlink(), 'linked directory')
+    for path in (directory/'regex.txt', evidence/'result.json', evidence/'reward.txt', evidence/'ctrf.json'):
+        require(not path.is_symlink() and path.is_file() and path.stat().st_nlink == 1,
+                'missing or linked evidence')
+    result = json.loads((evidence/'result.json').read_text(encoding='utf8'))
+    artifact = (directory/'regex.txt').read_bytes()
+    require(result['sample'] == row['evidence'] and result['status'] == 'scored'
+            and regex_log.sha(artifact) == result['input_sha256'] == row['artifact_sha256']
+            and type(row['score']) is int and type(result['upstream_score']) is int
+            and regex_log.read_score(evidence) == result['upstream_score'] == row['score'],
+            'changed grading evidence')
+    return artifact
+
+
 def validated_rows(root, report, agents):
     require(len(agents) == len(report['rows']), 'agent count')
     calls = []
@@ -392,14 +413,7 @@ def validated_rows(root, report, agents):
                     and 0 < call['bytes'] <= MAX_BYTES and 0 < call['inputs']
                     and 0 <= call['cached'] <= call['inputs'] <= MAX_INPUT
                     and 0 <= call['outputs'] <= MAX_OUTPUT, 'invalid call')
-        directory = root/agent['id']
-        require(re.fullmatch(r'grade-[0-9a-f]{10}',row['evidence']), 'invalid evidence path')
-        evidence = directory/row['evidence']
-        result = json.loads((evidence/'result.json').read_text())
-        artifact = (directory/'regex.txt').read_bytes()
-        require(regex_log.sha(artifact)==result['input_sha256']==row['artifact_sha256']
-                and regex_log.read_score(evidence)==result['upstream_score']==row['score'],
-                'changed grading evidence')
+        artifact = verified_artifact(root/agent['id'], row)
         rows.append((agent, row, artifact))
     return rows
 
