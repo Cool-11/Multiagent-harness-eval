@@ -448,3 +448,50 @@ test('import independently regrades the artifact even when score and pass rate a
     }
   } finally { db.release(); }
 });
+
+test('two workers bound concurrent simulations, deduplicate and recover a lost claim', async () => {
+  const count = Number(process.env.STRESS_BATCHES ?? 8);
+  assert.ok(Number.isInteger(count) && count >= 4 && count <= 100);
+  await post('interrupted');
+  const interrupted = (await claim(pool))!;
+  const submit = async (n: number) => {
+    const response = await post('pressure-' + n);
+    assert.equal(response.status, 202);
+    return accepted.parse(await response.json()).id;
+  };
+  const ids = await Promise.all(Array.from({ length: count * 2 }, (_, i) => submit(i % count)));
+  assert.deepEqual(ids.slice(0, count), ids.slice(count));
+  assert.equal(new Set(ids).size, count);
+  assert.equal((await post('pressure-0', { ...example, max_calls: 0 })).status, 409);
+
+  const peer = await createApp(pool, root);
+  try {
+    const start = performance.now();
+    await Promise.all([peer.listen(0, '127.0.0.1'), restart()]);
+    let peak = 0;
+    const completion = new Map<string, number>();
+    while (completion.size < count && performance.now() - start < 60000) {
+      const { rows } = await pool.query('SELECT id,status FROM experiments WHERE id <> $1', [interrupted.id]);
+      assert.equal(rows.length, count);
+      peak = Math.max(peak, rows.filter(r => r.status === 'running').length);
+      for (const r of rows) {
+        if (r.status === 'completed' && !completion.has(r.id)) completion.set(r.id, performance.now() - start);
+        else assert.ok(['queued', 'running', 'completed'].includes(r.status));
+      }
+      await delay(10);
+    }
+    const times = [...completion.values()].sort((a, b) => a - b);
+    assert.equal(times.length, count);
+    assert.equal(peak, 2);
+    console.log(JSON.stringify({ batches: count, workers: 2, peak,
+      p95_ms: Math.round(times[Math.ceil(count * 0.95) - 1]),
+      batches_per_second: Number((1000 * count / times[count - 1]).toFixed(2)) }));
+    for (const id of completion.keys()) {
+      const row = await get(id);
+      assert.deepEqual([row.calls, row.spent_micro_cny, row.held_micro_cny, row.paid_micro_cny], [2, 4000, 0, 0]);
+      assert.deepEqual(row.slots.map(s => s.score), [1, 0]);
+    }
+    assert.equal((await get(interrupted.id)).status, 'needs_review');
+    assert.ok(!(await readdir(root)).includes(interrupted.id));
+  } finally { await peer.close(); }
+});

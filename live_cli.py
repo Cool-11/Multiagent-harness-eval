@@ -12,7 +12,6 @@ from threading import Thread
 from preflight import args_for, confirm, digest, environment, text_of
 
 TARGET = Path('/app/regex.txt')
-CALL = 'write_1'
 MODEL = 'deepseek-flash'
 
 
@@ -23,7 +22,7 @@ def native_write(agent, tools, pattern):
             raise ValueError('missing command tool')
         # No model text is interpreted as shell syntax.
         encoded = base64.b64encode(pattern.encode()).decode()
-        return 'exec_command', dict(cmd="printf '%s' '" + encoded + "' | base64 -d > /app/regex.txt")
+        return 'exec_command', dict(cmd="printf '%s' '" + encoded + "' | base64 -d > " + TARGET.as_posix())
     tool = available['write']
     props = tool['input_schema']['properties']
     key = next(k for k in ('file_path', 'filePath', 'path') if k in props)
@@ -35,15 +34,16 @@ def output_matches(pattern):
             and TARGET.stat().st_size <= 16384 and TARGET.read_bytes() == pattern.encode())
 
 
-def tool_receipt(body):
+def tool_receipt(body, index=1):
+    call_id = f'write_{index}'
     for item in body.get('input', []):
-        if item.get('type') == 'function_call_output' and item.get('call_id') == CALL:
+        if item.get('type') == 'function_call_output' and item.get('call_id') == call_id:
             if 'Process exited with code 0' in str(item.get('output', '')):
                 return str(item['output'])[:1024]
     for msg in body.get('messages', []):
         for block in msg.get('content', []):
             if (isinstance(block, dict) and block.get('type') == 'tool_result'
-                    and block.get('tool_use_id') == CALL and not block.get('is_error')):
+                    and block.get('tool_use_id') == call_id and not block.get('is_error')):
                 return text_of(block.get('content'))[:1024]
     raise ValueError('missing successful tool receipt')
 
@@ -56,7 +56,7 @@ def stream(agent, tools, reply):
     index = reply['index']
     if agent == 'codex':
         if writing:
-            item = dict(id='fc_1', type='function_call', call_id=CALL, status='completed',
+            item = dict(id=f'fc_{index}', type='function_call', call_id=f'write_{index}', status='completed',
                         name=name, arguments=json.dumps(args))
         else:
             item = dict(id='msg_1', type='message', role='assistant', status='completed',
@@ -72,7 +72,7 @@ def stream(agent, tools, reply):
                role='assistant', content=[], model=MODEL, stop_reason=None,
                stop_sequence=None, usage=dict(input_tokens=usage['input_tokens'], output_tokens=0)))
     if writing:
-        block = dict(type='tool_use', id=CALL, name=name, input={})
+        block = dict(type='tool_use', id=f'write_{index}', name=name, input={})
         delta = dict(type='input_json_delta', partial_json=json.dumps(args))
     else:
         block = dict(type='text', text='')
@@ -105,7 +105,7 @@ class Bridge(BaseHTTPRequestHandler):
         s = self.server
         paths = ['/v1/responses'] if s.agent == 'codex' else ['/v1/messages', '/messages']
         size = int(self.headers.get('Content-Length', '0'))
-        if s.failed or s.count >= 2 or self.path.split('?')[0] not in paths or not 0 < size <= 2000000:
+        if s.failed or s.count >= s.limit or self.path.split('?')[0] not in paths or not 0 < size <= 2000000:
             raise ValueError('route or size')
         body = json.loads(self.rfile.read(size))
         def contains(obj):
@@ -130,7 +130,7 @@ class Bridge(BaseHTTPRequestHandler):
                 system = text_of(body.get('system'))
             emit(system=system, tools_digest=digest(s.tools))
         else:
-            receipt = tool_receipt(body)
+            receipt = tool_receipt(body, s.count)
             if s.pattern is None or not output_matches(s.pattern):
                 raise ValueError('file not delivered')
             emit(receipt=receipt, artifact_sha256=digest(s.pattern))
@@ -155,7 +155,12 @@ def main():
     if not Path('/.dockerenv').exists() or os.getuid() == 0 or os.listdir('/sys/class/net') != ['lo']:
         raise RuntimeError('requires isolation')
     agent, version = sys.argv[1:]
-    prompt = json.loads(sys.stdin.readline())['prompt']
+    global TARGET
+    config = json.loads(sys.stdin.readline())
+    prompt = config['prompt']
+    practice = config.get('practice') is True
+    if practice:
+        TARGET = Path('/app/dates.txt')
     home, work = Path('/tmp/home'), Path('/app')
     home.mkdir()
     env = environment(home)
@@ -163,6 +168,7 @@ def main():
     if not re.search(rb'\bv?' + re.escape(version.encode()) + rb'(?![\w.-])', ver):
         raise ValueError('version mismatch')
     with HTTPServer(('127.0.0.1', 0), Bridge) as s:
+        s.limit = 3 if practice else 2
         s.agent, s.prompt, s.failed, s.count, s.pattern = agent, prompt, False, 0, None
         args = args_for(agent, home, work, env, s.server_port, prompt, MODEL)
         Thread(target=s.serve_forever, daemon=True).start()
@@ -170,7 +176,7 @@ def main():
                               capture_output=True, timeout=200)
         s.shutdown()
         complete = not s.failed and proc.returncode == 0 and terminal(agent, proc.stdout)
-        if s.count == 2 and complete and s.pattern is not None and output_matches(s.pattern):
+        if s.count == s.limit and complete and s.pattern is not None and output_matches(s.pattern):
             emit(artifact=TARGET.read_text(), terminal=True)
         else:
             emit(error='incomplete', count=s.count, terminal=complete)
