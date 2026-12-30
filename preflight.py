@@ -97,7 +97,7 @@ class Fixture(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
 
-def confirm(agent, raw):
+def confirm(agent, raw, expected=ANSWER):
     """A zero exit alone is insufficient. Keep all untrusted event text in memory."""
     try:
         events = [json.loads(line) for line in raw.splitlines() if line.strip()]
@@ -105,20 +105,29 @@ def confirm(agent, raw):
         return False
     if not events or any(not isinstance(e, dict) or e.get('type') == 'error' for e in events):
         return False
+    def matches(value):
+        return isinstance(value, str) and bool(value.strip()) and (expected is None or value == expected)
+
     last = events[-1]
+    if agent == 'codex':
+        return last.get('type') == 'turn.completed' and any(
+            isinstance(e.get('item'), dict) and matches(e['item'].get('text')) for e in events)
+    if agent == 'dsh':
+        return (last.get('type') == 'final' and matches(last.get('text'))
+                and isinstance(last.get('reason'), dict) and last['reason'].get('kind') == 'completed')
     if agent == 'pi':
         answers = [e['message'] for e in events if e.get('type') == 'message_end'
                    and isinstance(e.get('message'), dict) and e['message'].get('role') == 'assistant']
         return bool(answers and last.get('type') == 'agent_settled' and last.get('aborted') is False
                     and answers[-1].get('stopReason') == 'stop'
-                    and text_of(answers[-1].get('content')) == ANSWER)
+                    and matches(text_of(answers[-1].get('content'))))
     if agent == 'claude':
         return (last.get('type') == 'result' and last.get('subtype') == 'success'
-                and last.get('is_error') is False and last.get('result') == ANSWER)
+                and last.get('is_error') is False and matches(last.get('result')))
     if agent == 'opencode':
         parts = [e['part'] for e in events if e.get('type') == 'text' and isinstance(e.get('part'), dict)]
         return (last.get('type') == 'step_finish' and isinstance(last.get('part'), dict)
-                and last['part'].get('reason') == 'stop' and bool(parts) and parts[-1].get('text') == ANSWER)
+                and last['part'].get('reason') == 'stop' and bool(parts) and matches(parts[-1].get('text')))
     return False
 
 
@@ -153,27 +162,81 @@ def command(name):
     return [exe]
 
 
-def configure(agent, home, work, env, port):
+def configure(agent, home, work, env, port, model=MODEL):
     url = f'http://127.0.0.1:{port}'
     if agent == 'pi':
-        provider = dict(baseUrl=url, api='anthropic-messages', apiKey=TOKEN, models=[dict(id=MODEL)])
+        provider = dict(baseUrl=url, api='anthropic-messages', apiKey=TOKEN, models=[dict(id=model)])
         (home / 'models.json').write_text(json.dumps(dict(providers=dict(fixture=provider))), encoding='utf8')
         return ['--offline', '--no-session', '--no-tools', '--no-extensions', '--no-mcp', '--no-skills',
                 '--no-prompt-templates', '--no-themes', '--no-context-files', '--mode', 'json',
-                '--provider', 'fixture', '--model', MODEL, '-p', PROMPT]
+                '--provider', 'fixture', '--model', model, '-p', PROMPT]
     if agent == 'opencode':
         provider = dict(name='Fixture', env=['FIXTURE_KEY'], package='@opencode/ai/providers/anthropic',
-                        settings=dict(baseURL=url + '/v1'), models={MODEL: dict(name=MODEL)})
-        config = dict(providers=dict(fixture=provider), model='fixture/' + MODEL,
+                        settings=dict(baseURL=url + '/v1'), models={model: dict(name=model)})
+        config = dict(providers=dict(fixture=provider), model='fixture/' + model,
                       permissions=[dict(action='*', resource='*', effect='deny')])
         (work / 'opencode.jsonc').write_text(json.dumps(config), encoding='utf8')
         env['FIXTURE_KEY'] = TOKEN
-        return ['run', '--standalone', '--format', 'json', '--model', 'fixture/' + MODEL,
+        return ['run', '--standalone', '--format', 'json', '--model', 'fixture/' + model,
                 '--title', 'Local preflight', PROMPT]
     env.update(ANTHROPIC_API_KEY=TOKEN, ANTHROPIC_BASE_URL=url)
     return ['--bare', '--setting-sources', '', '--strict-mcp-config', '--tools', '',
-            '--no-session-persistence', '--model', MODEL, '--output-format', 'stream-json',
+            '--no-session-persistence', '--model', model, '--output-format', 'stream-json',
             '--verbose', '-p', PROMPT]
+
+
+def args_for(agent, home, work, env, port, prompt, model=MODEL):
+    url = 'http://127.0.0.1:' + str(port)
+    if agent == 'codex':
+        env.update(CODEX_HOME=str(home), FIXTURE_KEY=TOKEN)
+        (home / 'config.toml').write_text(f'''model_provider = "fixture"
+model = "{model}"
+[model_providers.fixture]
+name = "Fixture"
+base_url = "{url}/v1"
+env_key = "FIXTURE_KEY"
+wire_api = "responses"
+''')
+        # The outer non-root, read-only Docker sandbox provides filesystem and network
+        # isolation. Nested bwrap cannot create namespaces with all capabilities dropped.
+        return ['exec', '--skip-git-repo-check', '--json', '-c', 'sandbox_mode="danger-full-access"', prompt]
+    if agent == 'dsh':
+        env.update(DSH_HOME=str(home), FIXTURE_KEY=TOKEN)
+        profile = home / 'profiles/headless'
+        profile.mkdir(parents=True)
+        (profile / 'cordis.patch.yml').write_text(f'''- id: session-title-llm
+  disabled: true
+- id: agent-default-model
+  config:
+    provider: fixture
+    model: {model}
+- id: llm-pi-ai
+  config:
+    providers:
+      fixture:
+        apiKeyEnv: FIXTURE_KEY
+        api: anthropic-messages
+        baseURL: {url}
+        models:
+          - id: {model}
+''')
+        return ['--profile', 'headless', '--json', '--permission-mode', 'workspace-write',
+                '--approval-policy', 'never', prompt]
+    args = configure(agent, home, work, env, port, model)
+    args[-1] = prompt
+    if agent == 'pi':
+        i = args.index('--no-tools')
+        args[i:i+1] = ['--tools', 'write']
+    elif agent == 'claude':
+        args[args.index('--tools') + 1] = 'Write'
+        args.remove('--bare')
+        args[:0] = ['--allowedTools', 'Write']
+    else:
+        path = work / 'opencode.jsonc'
+        config = json.loads(path.read_text())
+        config['permissions'].append(dict(action='edit', resource='*', effect='allow'))
+        path.write_text(json.dumps(config))
+    return args
 
 
 def probe(agent):

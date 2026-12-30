@@ -5,6 +5,198 @@
     "version": "1.1.0"
   },
   "paths": {
+    "/api/v1/live": {
+      "get": {
+        "operationId": "getLiveResults",
+        "responses": {
+          "200": {
+            "description": "Verified local DeepSeek results",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveResults"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No verified report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/comparisons/options": {
+      "get": {
+        "operationId": "comparisonOptions",
+        "responses": {
+          "200": {
+            "description": "Local agent registry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComparisonOptions"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/comparisons": {
+      "post": {
+        "operationId": "submitComparison",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "^[!-~]+$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComparisonInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted or replayed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid plan or missing image",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Key conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/comparisons/{id}": {
+      "get": {
+        "operationId": "getComparison",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Comparison and evidence",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Comparison"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown comparison",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/comparisons/{id}/slots/{ordinal}/timeline": {
+      "get": {
+        "operationId": "comparisonTimeline",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "in": "path",
+            "name": "ordinal",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sanitized events",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComparisonTimeline"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown slot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/experiments": {
       "post": {
         "operationId": "submitExperiment",
@@ -156,6 +348,684 @@
   },
   "components": {
     "schemas": {
+      "LiveResults": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "const": "deepseek-flash"
+          },
+          "version": {
+            "type": "string",
+            "const": "DeepSeek-V4.1-Flash"
+          },
+          "product_run": {
+            "type": "boolean",
+            "const": true
+          },
+          "comparable": {
+            "type": "boolean",
+            "const": false
+          },
+          "task": {
+            "type": "string",
+            "const": "regex-log"
+          },
+          "started": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "rows": {
+            "minItems": 5,
+            "maxItems": 5,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "enum": [
+                    "codex",
+                    "dsh",
+                    "pi",
+                    "opencode",
+                    "claude"
+                  ]
+                },
+                "version": {
+                  "type": "string",
+                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:-rc\\.\\d+)?$"
+                },
+                "score": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "const": 0
+                    },
+                    {
+                      "type": "number",
+                      "const": 1
+                    }
+                  ]
+                },
+                "calls": {
+                  "type": "number",
+                  "const": 2
+                },
+                "elapsed_ms": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "inputs": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 160000
+                },
+                "cached": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 160000
+                },
+                "outputs": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 8192
+                },
+                "cost_fen_millionths": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 50000000
+                },
+                "artifact_sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "diagnostics": {
+                  "anyOf": [
+                    {
+                      "minItems": 10,
+                      "maxItems": 10,
+                      "type": "array",
+                      "items": {
+                        "type": "boolean"
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "version",
+                "score",
+                "calls",
+                "elapsed_ms",
+                "inputs",
+                "cached",
+                "outputs",
+                "cost_fen_millionths",
+                "artifact_sha256",
+                "diagnostics"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "model",
+          "version",
+          "product_run",
+          "comparable",
+          "task",
+          "started",
+          "rows"
+        ],
+        "additionalProperties": false
+      },
+      "Comparison": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "completed",
+              "partial",
+              "needs_review"
+            ]
+          },
+          "plan": {
+            "type": "object",
+            "properties": {
+              "agents": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "enum": [
+                        "codex",
+                        "dsh",
+                        "pi",
+                        "opencode",
+                        "claude"
+                      ]
+                    },
+                    "version": {
+                      "type": "string"
+                    },
+                    "protocol": {
+                      "type": "string",
+                      "enum": [
+                        "messages",
+                        "responses"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "version",
+                    "protocol"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "task": {
+                "type": "string",
+                "const": "regex-log"
+              },
+              "prompt": {
+                "type": "string"
+              },
+              "verifier": {
+                "type": "string",
+                "const": "local-two-lines-v1"
+              },
+              "model": {
+                "type": "string",
+                "const": "eval-fixture-v1"
+              },
+              "mode": {
+                "type": "string",
+                "const": "loopback"
+              },
+              "rounds": {
+                "type": "number",
+                "const": 1
+              },
+              "timeout_ms": {
+                "type": "number",
+                "const": 60000
+              },
+              "max_calls_per_slot": {
+                "type": "number",
+                "const": 2
+              },
+              "reserve_micro_cny": {
+                "type": "number",
+                "const": 4000
+              },
+              "budget_micro_cny": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "image": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "agents",
+              "task",
+              "prompt",
+              "verifier",
+              "model",
+              "mode",
+              "rounds",
+              "timeout_ms",
+              "max_calls_per_slot",
+              "reserve_micro_cny",
+              "budget_micro_cny",
+              "image"
+            ],
+            "additionalProperties": false
+          },
+          "report": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "number",
+                    "const": 1
+                  },
+                  "plan_digest": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "product_run": {
+                    "type": "boolean",
+                    "const": false
+                  },
+                  "comparable": {
+                    "type": "boolean",
+                    "const": false
+                  },
+                  "paid_micro_cny": {
+                    "type": "number",
+                    "const": 0
+                  },
+                  "differences": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "synthetic",
+                        "unknown",
+                        "protocol",
+                        "system",
+                        "tools",
+                        "thinking",
+                        "max_tokens",
+                        "temperature",
+                        "top_p",
+                        "tool_choice"
+                      ]
+                    }
+                  },
+                  "slots": {
+                    "minItems": 2,
+                    "maxItems": 5,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "enum": [
+                            "codex",
+                            "dsh",
+                            "pi",
+                            "opencode",
+                            "claude"
+                          ]
+                        },
+                        "version": {
+                          "type": "string"
+                        },
+                        "protocol": {
+                          "type": "string",
+                          "enum": [
+                            "messages",
+                            "responses"
+                          ]
+                        },
+                        "ordinal": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "events": {
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "request",
+                              "response",
+                              "tool_result",
+                              "terminal",
+                              "artifact",
+                              "scored",
+                              "verification_error"
+                            ]
+                          }
+                        },
+                        "score": {
+                          "anyOf": [
+                            {
+                              "type": "number",
+                              "const": 0
+                            },
+                            {
+                              "type": "number",
+                              "const": 1
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "settings": {
+                          "maxItems": 2,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "system": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{64}$"
+                              },
+                              "tools": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{64}$"
+                              },
+                              "thinking": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{64}$"
+                              },
+                              "max_tokens": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{64}$"
+                              },
+                              "temperature": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{64}$"
+                              },
+                              "top_p": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{64}$"
+                              },
+                              "tool_choice": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{64}$"
+                              }
+                            },
+                            "required": [
+                              "system",
+                              "tools",
+                              "thinking",
+                              "max_tokens",
+                              "temperature",
+                              "top_p",
+                              "tool_choice"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "scored",
+                            "blocked",
+                            "timeout",
+                            "paused",
+                            "needs_review",
+                            "incomplete",
+                            "unavailable",
+                            "verification_error"
+                          ]
+                        },
+                        "artifact_sha256": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^[0-9a-f]{64}$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "calls": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 2
+                        },
+                        "elapsed_ms": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "spent_micro_cny": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "held_micro_cny": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "version",
+                        "protocol",
+                        "ordinal",
+                        "events",
+                        "score",
+                        "settings",
+                        "state",
+                        "artifact_sha256",
+                        "calls",
+                        "elapsed_ms",
+                        "spent_micro_cny",
+                        "held_micro_cny"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "pass_rate": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "version",
+                  "plan_digest",
+                  "product_run",
+                  "comparable",
+                  "paid_micro_cny",
+                  "differences",
+                  "slots",
+                  "pass_rate"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "plan",
+          "report"
+        ],
+        "additionalProperties": false
+      },
+      "ComparisonOptions": {
+        "type": "object",
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "enum": [
+                    "codex",
+                    "dsh",
+                    "pi",
+                    "opencode",
+                    "claude"
+                  ]
+                },
+                "version": {
+                  "type": "string"
+                },
+                "protocol": {
+                  "type": "string",
+                  "enum": [
+                    "messages",
+                    "responses"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "version",
+                "protocol"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "task": {
+            "type": "string",
+            "const": "regex-log"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "verifier": {
+            "type": "string",
+            "const": "local-two-lines-v1"
+          },
+          "model": {
+            "type": "string",
+            "const": "eval-fixture-v1"
+          },
+          "mode": {
+            "type": "string",
+            "const": "loopback"
+          },
+          "rounds": {
+            "type": "number",
+            "const": 1
+          },
+          "timeout_ms": {
+            "type": "number",
+            "const": 60000
+          },
+          "max_calls_per_slot": {
+            "type": "number",
+            "const": 2
+          },
+          "reserve_micro_cny": {
+            "type": "number",
+            "const": 4000
+          },
+          "available": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "agents",
+          "task",
+          "prompt",
+          "verifier",
+          "model",
+          "mode",
+          "rounds",
+          "timeout_ms",
+          "max_calls_per_slot",
+          "reserve_micro_cny",
+          "available"
+        ],
+        "additionalProperties": false
+      },
+      "ComparisonInput": {
+        "type": "object",
+        "properties": {
+          "agents": {
+            "minItems": 2,
+            "maxItems": 5,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "codex",
+                "dsh",
+                "pi",
+                "opencode",
+                "claude"
+              ]
+            }
+          },
+          "budget_micro_cny": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          }
+        },
+        "required": [
+          "agents",
+          "budget_micro_cny"
+        ],
+        "additionalProperties": false
+      },
+      "ComparisonTimeline": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "ordinal": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "events": {
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "request",
+                "response",
+                "tool_result",
+                "terminal",
+                "artifact",
+                "scored",
+                "verification_error"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "ordinal",
+          "available",
+          "events"
+        ],
+        "additionalProperties": false
+      },
       "Plan": {
         "type": "object",
         "properties": {

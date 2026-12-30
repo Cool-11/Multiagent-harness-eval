@@ -10,6 +10,7 @@ export function database(url: string | undefined) {
 export async function migrate(pool: Pool) {
   const sql = await readFile(join(__dirname, '../../migrations/001_experiments.sql'), 'utf8');
   await pool.query(sql);
+  await pool.query(await readFile(join(__dirname, '../../migrations/002_comparisons.sql'), 'utf8'));
 }
 
 if (require.main === module) {

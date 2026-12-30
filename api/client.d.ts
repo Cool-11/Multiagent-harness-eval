@@ -4,6 +4,86 @@
  */
 
 export interface paths {
+    "/api/v1/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getLiveResults"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/comparisons/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["comparisonOptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/comparisons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["submitComparison"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/comparisons/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getComparison"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/comparisons/{id}/slots/{ordinal}/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["comparisonTimeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/experiments": {
         parameters: {
             query?: never;
@@ -56,6 +136,145 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        LiveResults: {
+            /** @constant */
+            model: "deepseek-flash";
+            /** @constant */
+            version: "DeepSeek-V4.1-Flash";
+            /** @constant */
+            product_run: true;
+            /** @constant */
+            comparable: false;
+            /** @constant */
+            task: "regex-log";
+            started: number;
+            rows: {
+                /** @enum {string} */
+                id: "codex" | "dsh" | "pi" | "opencode" | "claude";
+                version: string;
+                score: 0 | 1;
+                /** @constant */
+                calls: 2;
+                elapsed_ms: number;
+                inputs: number;
+                cached: number;
+                outputs: number;
+                cost_fen_millionths: number;
+                artifact_sha256: string;
+                diagnostics: boolean[] | null;
+            }[];
+        };
+        Comparison: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            status: "queued" | "running" | "completed" | "partial" | "needs_review";
+            plan: {
+                agents: {
+                    /** @enum {string} */
+                    id: "codex" | "dsh" | "pi" | "opencode" | "claude";
+                    version: string;
+                    /** @enum {string} */
+                    protocol: "messages" | "responses";
+                }[];
+                /** @constant */
+                task: "regex-log";
+                prompt: string;
+                /** @constant */
+                verifier: "local-two-lines-v1";
+                /** @constant */
+                model: "eval-fixture-v1";
+                /** @constant */
+                mode: "loopback";
+                /** @constant */
+                rounds: 1;
+                /** @constant */
+                timeout_ms: 60000;
+                /** @constant */
+                max_calls_per_slot: 2;
+                /** @constant */
+                reserve_micro_cny: 4000;
+                budget_micro_cny: number;
+                image: string | null;
+            };
+            report: {
+                /** @constant */
+                version: 1;
+                plan_digest: string;
+                /** @constant */
+                product_run: false;
+                /** @constant */
+                comparable: false;
+                /** @constant */
+                paid_micro_cny: 0;
+                differences: ("synthetic" | "unknown" | "protocol" | "system" | "tools" | "thinking" | "max_tokens" | "temperature" | "top_p" | "tool_choice")[];
+                slots: {
+                    /** @enum {string} */
+                    id: "codex" | "dsh" | "pi" | "opencode" | "claude";
+                    version: string;
+                    /** @enum {string} */
+                    protocol: "messages" | "responses";
+                    ordinal: number;
+                    events: ("request" | "response" | "tool_result" | "terminal" | "artifact" | "scored" | "verification_error")[];
+                    score: 0 | 1 | null;
+                    settings: {
+                        system: string;
+                        tools: string;
+                        thinking: string;
+                        max_tokens: string;
+                        temperature: string;
+                        top_p: string;
+                        tool_choice: string;
+                    }[];
+                    /** @enum {string} */
+                    state: "scored" | "blocked" | "timeout" | "paused" | "needs_review" | "incomplete" | "unavailable" | "verification_error";
+                    artifact_sha256: string | null;
+                    calls: number;
+                    elapsed_ms: number;
+                    spent_micro_cny: number;
+                    held_micro_cny: number;
+                }[];
+                pass_rate: number | null;
+            } | null;
+        };
+        ComparisonOptions: {
+            agents: {
+                /** @enum {string} */
+                id: "codex" | "dsh" | "pi" | "opencode" | "claude";
+                version: string;
+                /** @enum {string} */
+                protocol: "messages" | "responses";
+            }[];
+            /** @constant */
+            task: "regex-log";
+            prompt: string;
+            /** @constant */
+            verifier: "local-two-lines-v1";
+            /** @constant */
+            model: "eval-fixture-v1";
+            /** @constant */
+            mode: "loopback";
+            /** @constant */
+            rounds: 1;
+            /** @constant */
+            timeout_ms: 60000;
+            /** @constant */
+            max_calls_per_slot: 2;
+            /** @constant */
+            reserve_micro_cny: 4000;
+            available: boolean;
+        };
+        ComparisonInput: {
+            agents: ("codex" | "dsh" | "pi" | "opencode" | "claude")[];
+            budget_micro_cny: number;
+        };
+        ComparisonTimeline: {
+            /** Format: uuid */
+            id: string;
+            ordinal: number;
+            available: boolean;
+            events: ("request" | "response" | "tool_result" | "terminal" | "artifact" | "scored" | "verification_error")[];
+        };
         Plan: {
             budget_micro_cny: number;
             max_calls: number;
@@ -139,6 +358,162 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getLiveResults: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Verified local DeepSeek results */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveResults"];
+                };
+            };
+            /** @description No verified report */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    comparisonOptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Local agent registry */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComparisonOptions"];
+                };
+            };
+        };
+    };
+    submitComparison: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComparisonInput"];
+            };
+        };
+        responses: {
+            /** @description Accepted or replayed */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Accepted"];
+                };
+            };
+            /** @description Invalid plan or missing image */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Key conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getComparison: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Comparison and evidence */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Comparison"];
+                };
+            };
+            /** @description Unknown comparison */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    comparisonTimeline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                ordinal: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sanitized events */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComparisonTimeline"];
+                };
+            };
+            /** @description Unknown slot */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     submitExperiment: {
         parameters: {
             query?: never;

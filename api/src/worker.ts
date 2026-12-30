@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { Pool, PoolClient } from 'pg';
+import { comparisonWork, importComparison } from './comparison-worker';
 import { claim, importReport, Job } from './queue';
 
 const repo = resolve(__dirname, '../../..');
@@ -70,10 +71,12 @@ export class Worker implements OnApplicationBootstrap, OnModuleDestroy {
       WHERE status IN ('running', 'needs_review') AND summary IS NULL
     `);
     for (const job of rows) await importReport(client, this.root, job);
+    const pending = await client.query("SELECT id, plan, plan_digest FROM comparisons WHERE status='running'");
+    for (const row of pending.rows) await importComparison(client, this.root, row);
     while (!this.stopping && !disconnected) {
       const job = await claim(client);
       if (!job) {
-        await delay(200);
+        if (!await comparisonWork(client, this.root)) await delay(200);
         continue;
       }
       try {

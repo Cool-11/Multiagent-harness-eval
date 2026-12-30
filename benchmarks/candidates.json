@@ -37,7 +37,16 @@
         "benchmark/inputs/public/Recap/mini-002.json": "406081099269376dd5e37a96a734f8a813e48b985ed3a360324fadca95783bab",
         "benchmark/inputs/reference/Recap/mini-002.json": "3d8b36d9cb805d3b32d16f32748d6eb3a74347df5b8454554b1c71aff8b5cad7",
         "benchmark/manifest.json": "a4035faa6fdb48a0f4e8ee38ba7b665f6ba6c8376cb2907081ccbec62d99cd5a",
-        "benchmark/run_task.py": "9452cdf31ac74faafaf34aa38b87d5d17abad434a4e35dcba93cafe0dbb6161f"
+        "benchmark/run_task.py": "9452cdf31ac74faafaf34aa38b87d5d17abad434a4e35dcba93cafe0dbb6161f",
+        "LICENSE": "646f8936b8ddcd14e13e578ff6857e368780b0d1a4f6066bee89211923a373e2",
+        "benchmark/engine/infoorgbench.py": "8bf3334a989d5d02ae9aaed91694327b5b1a01478f5ec511ee1bd50450f8bf98",
+        "benchmark/engine/scoring/__init__.py": "a7a04614febea6c1ca9fd6cb810d3717ea4cb19521819a3769bb6ee3ed6d4f0c",
+        "benchmark/engine/scoring/record_quality.py": "35ba940dad985f0996765e4917c9e89bf82a4e7cd2aa99220c3705cb039066aa",
+        "benchmark/engine/scoring/results.py": "e81faf60fac79182143ec258c8af1f391ab965a2c474a52a9a9d8931bed9de19",
+        "benchmark/engine/scoring/structure.py": "0f8a2e4d1533a6f854ac799ff9b0a7f195c2e22dafe245d5f40db06d36d0c67a",
+        "benchmark/engine/vendor/native/evaluate.py": "ea625903c2d77be193473d9f119a0da2a328c55afc703b26f59357382301a663",
+        "benchmark/engine/vendor/native/metrics/frozen_tree_helpers.py": "a411e9754ad84e800fe443a1484cfde4861750c56197be093aa8086c78fc5e74",
+        "benchmark/engine/vendor/native/metrics/hierarchy_scorecard.py": "843be58ca0eb2f909190efc679a1bc8ffc0e6b791b6edacc77350854e040b5e6"
       }
     }
   ]
