@@ -183,3 +183,32 @@ test('unavailable evidence and crossed IDs leave the selected score intact', asy
   await screen.findByText(/轨迹与场次不匹配/);
   expect(screen.getAllByText('0 分')).toHaveLength(2);
 });
+
+test('comparison excludes unscored slots and shows unavailable evidence', async () => {
+  const slots = [1, 0, null].map((score, i) => ({
+    id: ['codex','dsh','pi'][i], ordinal: i + 1, score, version: '1.0.0', protocol: 'messages',
+    calls: 2, elapsed_ms: 34, spent_micro_cny: 2000, held_micro_cny: score === null ? 4000 : 0,
+    state: score === null ? 'needs_review' : 'scored', settings: [],
+  }));
+  request.mockResolvedValueOnce(json({ id, status: 'needs_review', plan: { agents: slots, budget_micro_cny: 30000 },
+    report: { differences: ['synthetic','system'], slots, pass_rate: 0.5 } }))
+    .mockResolvedValue(json({ available: false, events: [] }));
+  openPage('/comparisons/' + id);
+  await screen.findByText('50%');
+  expect(screen.getAllByText('0 分').length).toBeGreaterThan(0);
+  expect(screen.getByText('未评分')).toBeTruthy();
+  expect(screen.getByText(/待核对 4,000/)).toBeTruthy();
+  await screen.findByText('轨迹不可用');
+});
+
+test('live results show real zeros and do not trigger paid requests', async () => {
+  request.mockResolvedValue(json({ started: 1798546980, version: 'DeepSeek-V4.1-Flash',
+    rows: ['codex','dsh','pi','opencode','claude'].map(id => ({id, version:'1.0.0',
+      elapsed_ms: 1000, score: 0, inputs: 500, cached: 50, outputs: 300, calls: 2,
+      artifact_sha256: '0'.repeat(64), diagnostics:Array(10).fill(false), cost_fen_millionths:165100 })) }));
+  openPage('/live');
+  await screen.findByText('0 / 5');
+  expect(screen.getAllByText('0 分')).toHaveLength(5);
+  expect(screen.getByText('¥0.008255')).toBeTruthy();
+  expect(request.mock.calls.every(([url, options]) => url === '/api/v1/live' && !options?.method)).toBe(true);
+});

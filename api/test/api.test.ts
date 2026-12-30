@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { planDigest } from '../src/comparisons';
+import { importComparison } from '../src/comparison-worker';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -44,6 +46,7 @@ before(async () => {
 
 beforeEach(async () => {
   await admin.query('TRUNCATE ' + schema + '.experiment_slots, ' + schema + '.experiments');
+  await admin.query('TRUNCATE ' + schema + '.comparisons');
   await start();
 });
 
@@ -314,4 +317,134 @@ test('Python batch: example, budget block and timeout survive restart and replay
     assert.deepEqual(await (await post(key, plan)).json(), { id: ids[i] });
     assert.deepEqual(await get(ids[i]), results[i]);
   }
+});
+
+test('comparisons freeze agents, reject overrides, replay and recover blocked slots', async () => {
+  await app.close();
+  await start(true);
+  endpoint = endpoint.replace('/experiments', '/comparisons');
+  const plan = { agents: ['codex', 'dsh'], budget_micro_cny: 0 };
+  const opts = await (await fetch(endpoint + '/options')).json();
+  assert.equal(opts.agents.length, 5);
+  for (const override of [{ agents: ['pi', 'pi'] }, { agents: ['pi', 'shell'] },
+    { model: 'real' }, { command: 'invalid' }, { budget_micro_cny: -1 }]) {
+    assert.equal((await post('unsafe', { ...plan, ...override })).status, 400);
+  }
+  const [a, b] = await Promise.all([post('comparison', plan), post('comparison', plan)]);
+  assert.equal(a.status, 202);
+  const { id } = await a.json();
+  assert.equal((await b.json()).id, id);
+  assert.equal((await post('comparison', { ...plan, budget_micro_cny: 1 })).status, 409);
+  for (let n = 0; n < 100; n++) {
+    const row = await (await fetch(endpoint + '/' + id)).json();
+    if (row.status === 'partial') break;
+    await delay(100);
+  }
+  await app.close();
+  await start(true);
+  endpoint = endpoint.replace('/experiments', '/comparisons');
+  const row = await (await fetch(endpoint + '/' + id)).json();
+  assert.equal(row.status, 'partial');
+  assert.equal(row.report.pass_rate, null);
+  assert.deepEqual(row.report.slots.map((s: any) => s.state), ['blocked', 'blocked']);
+  const url = endpoint + '/' + id + '/slots/';
+  assert.equal((await (await fetch(url + '1/timeline')).json()).available, false);
+  assert.equal((await fetch(url + '3/timeline')).status, 404);
+});
+
+test('comparison recovery rejects wrong plans, unsafe events and conflicting costs', async () => {
+  endpoint = endpoint.replace('/experiments', '/comparisons');
+  const ids = [];
+  for (const issue of ['digest', 'trace', 'cost', 'real', 'duplicate', 'ledger']) {
+    const { id } = await (await post('bad-' + issue, { agents: ['pi', 'claude'], budget_micro_cny: 0 })).json();
+    ids.push(id);
+    const { rows } = await pool.query(
+      "UPDATE comparisons SET status='running' WHERE id=$1 RETURNING plan,plan_digest", [id]);
+    const slots = rows[0].plan.agents.map((agent: object, i: number) => ({
+      ...agent, ordinal: i+1, state: 'blocked', score: null, calls: 0, elapsed_ms: 0,
+      spent_micro_cny: 0, held_micro_cny: 0, settings: [], artifact_sha256: null, events: [],
+    }));
+    if (issue === 'trace') slots[0].events = ['private raw output'];
+    if (issue === 'cost') slots[0].spent_micro_cny = 2000;
+    if (issue === 'duplicate') slots[1].ordinal = 1;
+    const folder = join(root, id, 'comparison');
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, 'ledger.jsonl'), JSON.stringify({
+      calls: 0, spent: 0, held: issue === 'ledger' ? 4000 : 0,
+    }) + '\n');
+    await writeFile(join(folder, 'report.json'), JSON.stringify({
+      version: 1, plan_digest: issue === 'digest' ? 'a'.repeat(64) : rows[0].plan_digest,
+      product_run: issue === 'real', comparable: false, paid_micro_cny: 0,
+      differences: ['synthetic','unknown'], slots, pass_rate: null,
+    }));
+  }
+  await app.close();
+  await start(true);
+  endpoint = endpoint.replace('/experiments', '/comparisons');
+  for (const id of ids) {
+    for (let i = 0; i < 60; i++) {
+      const result = await (await fetch(endpoint + '/' + id)).json();
+      if (result.status === 'running') { await delay(50); continue; }
+      assert.equal(result.status, 'needs_review');
+      assert.equal(result.report, null);
+      break;
+    }
+    assert.equal((await (await fetch(endpoint + '/' + id)).json()).status, 'needs_review');
+  }
+});
+
+test('live report is read only, permits only verified projections and hides malformed evidence', async () => {
+  await app.close();
+  await start(true);
+  const url = endpoint.replace('/experiments', '/live');
+  const path = join(root, 'live.json');
+  const report = { model: 'deepseek-flash', version: 'DeepSeek-V4.1-Flash', task: 'regex-log',
+    product_run: true, comparable: false, started: 1798546980,
+    rows: ['codex','dsh','pi','opencode','claude'].map(id => ({
+      id, version: '1.0.0', inputs: 500, cached: 50, outputs: 300, elapsed_ms: 3000,
+      score: 0, calls: 2, diagnostics: Array(10).fill(true), cost_fen_millionths: 165100, artifact_sha256: '0'.repeat(64),
+    })) };
+  await writeFile(path, JSON.stringify(report));
+  assert.deepEqual(await (await fetch(url)).json(), report);
+  assert.equal((await fetch(url,{ method:'POST' })).status,404);
+  await writeFile(path, JSON.stringify({ ...report, raw: 'sensitive' }));
+  assert.equal((await fetch(url)).status,404);
+  await writeFile(path, JSON.stringify({ ...report, rows: Array(5).fill(report.rows[0]) }));
+  assert.equal((await fetch(url)).status,404);
+});
+
+test('import independently regrades the artifact even when score and pass rate agree', async () => {
+  endpoint = endpoint.replace('/experiments', '/comparisons');
+  const db = await pool.connect();
+  try {
+    for (const score of [0, 1]) {
+      const { id } = await (await post('grade-' + score, { agents: ['pi', 'claude'], budget_micro_cny: 0 })).json();
+      const { rows } = await db.query("UPDATE comparisons SET status='running' WHERE id=$1 RETURNING plan", [id]);
+      const plan = { ...rows[0].plan, budget_micro_cny: 6000, image: 'sha256:' + 'a'.repeat(64) };
+      const plan_digest = planDigest(plan);
+      await db.query('UPDATE comparisons SET plan=$2,plan_digest=$3 WHERE id=$1', [id, plan, plan_digest]);
+      const folder = join(root, id, 'comparison');
+      await mkdir(folder, { recursive: true });
+      const artifact = '(?<=IP )2024-01-01';
+      await writeFile(join(folder, '1.txt'), artifact);
+      const settings = Object.fromEntries(['system','tools','thinking','max_tokens','temperature','top_p','tool_choice']
+        .map(k => [k, 'a'.repeat(64)]));
+      const slots = [
+        { ...plan.agents[0], ordinal: 1, calls: 2, elapsed_ms: 1, state: 'scored', score,
+          spent_micro_cny: 4000, held_micro_cny: 0, settings: [settings, settings],
+          artifact_sha256: createHash('sha256').update(artifact).digest('hex'),
+          events: ['request','response','tool_result','request','response','terminal','artifact','scored'] },
+        { ...plan.agents[1], ordinal: 2, calls: 0, elapsed_ms: 0, state: 'blocked', score: null,
+          spent_micro_cny: 0, held_micro_cny: 0, settings: [], artifact_sha256: null, events: [] },
+      ];
+      const journal = [[0,0,0],[1,0,4000],[1,2000,0],[2,2000,4000],[2,4000,0]];
+      await writeFile(join(folder, 'ledger.jsonl'), journal.map(([calls, spent, held]) =>
+        JSON.stringify({ calls, spent, held })).join('\n'));
+      await writeFile(join(folder, 'report.json'), JSON.stringify({ version: 1, plan_digest, slots,
+        product_run: false, comparable: false, differences: ['synthetic','unknown'], paid_micro_cny: 0, pass_rate: score }));
+      await importComparison(db, root, { id, plan, plan_digest });
+      const result = await db.query('SELECT status FROM comparisons WHERE id=$1', [id]);
+      assert.equal(result.rows[0].status, score ? 'partial' : 'needs_review');
+    }
+  } finally { db.release(); }
 });

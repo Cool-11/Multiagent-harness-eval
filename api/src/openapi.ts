@@ -1,6 +1,8 @@
 import { writeFileSync } from 'node:fs';
 import { z } from 'zod';
 import { accepted, experiment, planSchema, requestKey } from './contract';
+import { comparisonInput, comparisonSchema, comparisonTimeline, optionsSchema } from './comparisons';
+import { liveSchema } from './live';
 import { timelineSchema } from './timeline';
 
 function schema(value: z.ZodType) {
@@ -16,6 +18,44 @@ export const openapi = {
   openapi: '3.1.0',
   info: { title: 'Local simulation API', version: '1.1.0' },
   paths: {
+    '/api/v1/live': { get: {
+      operationId: 'getLiveResults',
+      responses: {
+        200: { description: 'Verified local DeepSeek results', content: content('LiveResults') },
+        404: { description: 'No verified report', content: content('Error') },
+      },
+    } },
+    '/api/v1/comparisons/options': { get: {
+      operationId: 'comparisonOptions',
+      responses: { 200: { description: 'Local agent registry', content: content('ComparisonOptions') } },
+    } },
+    '/api/v1/comparisons': { post: {
+      operationId: 'submitComparison',
+      parameters: [{ in: 'header', name: 'Idempotency-Key', required: true, schema: schema(requestKey) }],
+      requestBody: { required: true, content: content('ComparisonInput') },
+      responses: {
+        202: { description: 'Accepted or replayed', content: content('Accepted') },
+        400: { description: 'Invalid plan or missing image', content: content('Error') },
+        409: { description: 'Key conflict', content: content('Error') },
+      },
+    } },
+    '/api/v1/comparisons/{id}': { get: {
+      operationId: 'getComparison',
+      parameters: [{ in: 'path', name: 'id', required: true, schema: schema(z.uuid()) }],
+      responses: {
+        200: { description: 'Comparison and evidence', content: content('Comparison') },
+        404: { description: 'Unknown comparison', content: content('Error') },
+      },
+    } },
+    '/api/v1/comparisons/{id}/slots/{ordinal}/timeline': { get: {
+      operationId: 'comparisonTimeline',
+      parameters: [{ in: 'path', name: 'id', required: true, schema: schema(z.uuid()) },
+        { in: 'path', name: 'ordinal', required: true, schema: schema(z.int().positive()) }],
+      responses: {
+        200: { description: 'Sanitized events', content: content('ComparisonTimeline') },
+        404: { description: 'Unknown slot', content: content('Error') },
+      },
+    } },
     '/api/v1/experiments': {
       post: {
         operationId: 'submitExperiment',
@@ -56,6 +96,11 @@ export const openapi = {
   },
   components: {
     schemas: {
+      LiveResults: schema(liveSchema),
+      Comparison: schema(comparisonSchema),
+      ComparisonOptions: schema(optionsSchema),
+      ComparisonInput: schema(comparisonInput),
+      ComparisonTimeline: schema(comparisonTimeline),
       Plan: schema(planSchema),
       Accepted: schema(accepted),
       Experiment: schema(experiment),

@@ -140,6 +140,7 @@ def verify(task, payload, folder):
         copy.write_bytes(payload)
         # Retry transient downloads only. The verifier itself still runs once.
         bootstrap = ('mkdir -p /logs/verifier; '
+                     'echo \'Acquire::Retries "4";\' > /etc/apt/apt.conf.d/80eval-retries; '
                      'printf "retry = 4\\nretry-all-errors\\nconnect-timeout = 10\\n" > /root/.curlrc; '
                      'exec bash /tests/test.sh')
         with container(IMAGE, 'bash', '-ec', bootstrap) as cid:

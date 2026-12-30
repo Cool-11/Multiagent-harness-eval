@@ -118,3 +118,50 @@ test('create, inspect, refresh, restart and open by ID without duplicate runs', 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('comparison creation, budget block and reopening by ID', async ({ page }) => {
+  const schema = 'cmp_' + randomUUID().replaceAll('-', '');
+  const url = new URL(process.env.TEST_DATABASE_URL!);
+  const admin = database(url.href);
+  url.searchParams.set('options', '-c search_path=' + schema);
+  const pool = database(url.href);
+  const root = await mkdtemp(join(tmpdir(), 'eval-comparison-'));
+  let server;
+  try {
+    await admin.query('CREATE SCHEMA ' + schema);
+    await migrate(pool);
+    server = await createApp(pool, root);
+    await server.listen(3015, '127.0.0.1');
+    // CI has no agent image. Test availability UX, then exercise the real zero-budget API.
+    await page.route('**/api/v1/comparisons/options', async route => {
+      const response = await route.fetch();
+      await route.fulfill({ json: { ...await response.json(), available: true } });
+    });
+    await page.goto('/');
+    await page.getByRole('link', { name: '多 Agent 横评' }).click();
+    await page.getByRole('button', { name: '全选' }).click();
+    await expect(page.getByText('5 场 · 每款 1 轮')).toBeVisible();
+    await page.getByLabel('批次模拟预算（微元）').fill('0');
+    await page.getByRole('button', { name: '创建横评' }).click();
+    await expect(page.getByText('部分完成')).toBeVisible();
+    await expect(page.getByText('暂无有效评分')).toBeVisible();
+    await expect(page.getByText('未评分', { exact: true })).toHaveCount(5);
+    await page.getByRole('button', { name: /Claude Code/ }).click();
+    await expect(page.getByText('轨迹不可用')).toBeVisible();
+    await page.reload();
+    await expect(page.getByText('Claude Code · 交付证据')).toBeVisible();
+    const id = new URL(page.url()).pathname.split('/').pop()!;
+    await page.getByRole('link', { name: '新建横评' }).click();
+    await page.getByLabel('横评编号').fill(id);
+    await page.getByRole('button', { name: '打开横评' }).click();
+    await expect(page.getByText('部分完成')).toBeVisible();
+    await page.setViewportSize({ width: 375, height: 810 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  } finally {
+    await server?.close();
+    await pool.end();
+    await admin.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE');
+    await admin.end();
+    await rm(root, { recursive: true, force: true });
+  }
+});

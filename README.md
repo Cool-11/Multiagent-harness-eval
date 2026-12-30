@@ -27,11 +27,11 @@ Codex 示例中，首个命令进程已结束但退出码为 1，第二个退出
 - 每次显式选择一个 UTF-8 JSONL 文件。DSH 输入需先解压并保留 v4 Session 头。即时 stdout 事件流尚未支持。原始内容只在本机读取，报告只展示允许字段、顺序编号、源行号和文件摘要。
 - 工具按会话和调用 ID 关联。仅使用可核实的毫秒时间差，缺失时留空。无结果、未知事件、坏行或关联歧义会产生诊断。无可用记录或不支持的格式时命令失败。未发现诊断不代表底层日志完整。
 - 实际日志请放在仓库之外。只将人工审查过的合成样本放入 tests/fixtures。不要提交模型凭据、原始会话、参考答案或私有产物。
-- 历史样本交叉核对覆盖一份 Codex 记录的 14 个事件、2 条命令，以及一份 DSH 记录的 83 个事件、10 次工具调用。后者的工具名、成败和耗时与既有导出器一致。该检查验证旧格式，五款新版实测仍需分别预检。
+- 历史样本交叉核对覆盖一份 Codex 记录的 14 个事件、2 条命令，以及一份 DSH 记录的 83 个事件、10 次工具调用。后者的工具名、成败和耗时与既有导出器一致。该检查验证旧格式。五款 CLI 的当前离线交付验收见[第六阶段](#6a-多-agent-横评)。
 
 ## CLI 与环境
 
-2026-12-16 开发机版本快照。版本升级后重新核验事件格式和模型身份，记录实验实际版本。
+下表记录 6A 之前的开发机版本与接入基础。版本升级后重新核验事件格式和模型身份，记录实验实际版本。
 
 | CLI | 版本 | 阶段 |
 | --- | --- | --- |
@@ -52,11 +52,11 @@ Windows 上 npm 版 DSH 0.3.0-rc.2 声明 Node 版本为 `^24.22.3 || >=26.13.1`
 ## 按阶段交付
 
 1. [x] Codex 与 DSH 轨迹解析、工具关联、异常诊断及离线报告。
-2. [ ] [公开题库和七维度取证](benchmarks/README.md)。regex-log 已完成原生评分器校准，可用 `python -m regex_log` 复现。其他题与产品实测待开展。
+2. [ ] [公开题库和七维度取证](benchmarks/README.md)。regex-log 和 InfoOrgBench Recap/mini-002 已完成原生评分器校准。db-wal-recovery 仅校验登记文件，产品实测待开展。
 3. [x] 统一执行协议和模拟执行器，限定批次预算、保留每场证据。暂不接入真实模型。
 4. [x] 用 NestJS 与 PostgreSQL 实现模拟实验创建、幂等提交、执行与查询。
 5. [x] 用 React + TypeScript 实现创建表单和结果页，联动展示轨迹与评分。
-6. [ ] Pi、OpenCode、Claude Code 已完成本机协议预检和同模型条件核对。真实模型运行及统一任务评分待验证。
+6. [x] [五款 CLI 离线接入](#6a-多-agent-横评)与[DeepSeek 单题真实试跑](#6b-真实模型评测)已完成。后续真实调用需单独授权。
 7. [ ] 验证并发、成本、异常恢复，独立压测平台。
 8. [ ] 打包离线复现环境，生成经过检查的公开演示。
 
@@ -166,6 +166,58 @@ openspec validate --all --strict --no-interactive
 预检使用固定的合成标识 `eval-fixture-v1`、假凭据和无工具配置。通过临时 [OpenCode provider](https://opencode.ai/docs/providers/) 和[权限规则](https://opencode.ai/docs/permissions/)、Pi 的 models.json 和 [Claude Code 网关](https://code.claude.com/docs/en/llm-gateway-connect)接入本地服务。每个客户端必须只发一次匹配的请求、返回固定文本、输出对应成功终止事件且正常退出。只在运行时保留原始消息，报告仅记录版本、摘要和结构化检查结果。环境变量隔离无法替代系统级网络沙箱。
 
 2026-12-28 在 Windows 上预检，三款 CLI 的用户消息与模型标识一致，均未携带工具。系统提示、`max_tokens` 和 `thinking` 存在差异。`runs/preflight/<id>/report.json` 中的 `same_model_id` 仅说明合成请求满足标识检查。保持 `comparable=false`、`product_run=false` 和 `score=null`。真实横评还需核对模型服务端版本、权限、参数与预算，并用同一任务的独立评分器验收。
+
+## 6A 多 Agent 横评
+
+从仓库根目录构建本机 Linux 容器镜像。首次构建需要下载基础镜像和 npm 包。基础镜像和五款 CLI 版本固定，间接依赖可能随构建变化，每场按计划中的镜像摘要执行。
+
+```powershell
+docker build -f tools/agents.Dockerfile -t harness-eval:6a tools
+python -m comparison runs/phase6/demo-five
+python -m comparison runs/phase6/demo-limited --agents codex dsh --budget 4000
+```
+
+每次命令需要新输出目录，保留计划、请求账本、逐场产物与 report.json。第二条演示命令会在第一场的第二次请求前拦截，已结算 2,000 微元，后续场次无分。账本中断时只核对记录，不自动重派。
+
+**工作台操作**
+
+1. 按第四阶段配置本机 PostgreSQL 和 DATABASE_URL。升级已有数据库也需要执行 `npm --prefix api run migrate` 并重启 API。按第五阶段启动前端，进入 [多 Agent 横评](http://127.0.0.1:5173/comparisons)。
+2. 默认勾选 Codex 和 DSH。点击「全选」后，保持 30,000 微元模拟预算，点击「创建横评」。按列表顺序独立运行，每场最多两次受控请求。每次先预留 4,000，响应成功后按固定模拟价格结算 2,000。五场全部执行所需最低预算为 22,000 微元。
+3. 点击一行查看交付证据与时间线。复制当前链接可恢复所选场次，也可在横评创建页粘贴编号重开。原有模拟实验编号使用原首页入口。
+4. `POST /api/v1/comparisons` 只接收已登记的 agents 数组和 budget_micro_cny 整数，必须携带 Idempotency-Key。工作台没有付费入口。完整接口见 [OpenAPI](api/openapi.json)。
+
+**2026-12-29 本机验收**
+
+| CLI | 版本 | 模型协议 | 受控交付动作 | 终止证据 | 本地样本分 |
+| --- | --- | --- | --- | --- | --- |
+| Codex | 0.177.4 | Responses | 固定写文件命令 | turn.completed | 1 |
+| DeepSeek Harness | 0.3.0-rc.2 | Messages | write | final | 1 |
+| Pi | 1.10.0 | Messages | write | agent_settled | 1 |
+| OpenCode | 2.5.1 | Messages | write | step_finish | 1 |
+| Claude Code | 2.1.347 | Messages | Write | result | 1 |
+
+每场在非 root、只读根文件系统、独立临时目录和无外网的 Docker 容器中启动。只读挂载两个夹具脚本，宿主机工作区、模型登录态和评分器不挂载。Codex 依赖外层 Docker 隔离，容器内不再嵌套 bwrap。DSH 使用兼容的 Node 24，关闭额外的会话标题请求。服务端只发送固定工具动作，客户端默认声明的可用工具仍有差异。
+
+每款实际使用本机固定响应两次，先触发工具，再确认结果。文件必须在工具回执和进程结束时保持一致。宿主检查器独立验证双行日期样本。五场共结算 20,000 模拟微元，实付为零。该样本是 regex-log 的本地适配，不能替代原生测试。协议、系统提示、工具声明及推理设置存在差异，保持 `product_run=false` 与 `comparable=false`。严禁据此推断产品能力排名。
+
+详见[第六阶段规约](openspec/specs/multi-agent-evaluation/spec.md)与[实施清单](openspec/changes/archive/2026-12-29-add-multi-agent-evaluation/tasks.md)。
+
+## 6B 真实模型评测
+
+在工作台点击[实测报告](http://127.0.0.1:5173/live)可查看本机已核验的五款结果。GET /api/v1/live 只读，未导入完整实测时返回 404。部署新代码后需重建并重启 API。工作台无真实模型提交入口。
+
+受控试验使用 DeepSeek 官方 `deepseek-flash` 模型和同一份 regex-log 原题，每款一次文件交付，最多两次请求。各 CLI 保留自己的系统提示，工具经统一适配器映射到写入 regex.txt 的动作。第二次请求仅确认提交。结果反映单次尝试，不包含自主运行测试或修复。不能外推为产品排名。
+
+```powershell
+# 新目录。本机离线演练，不请求模型。
+python -m live_eval runs/phase6/bridge-check
+# 仅对已存在的真实批次复核，校验账本、文件、CTRF 和奖励，再生成本机只读报告。
+python -m live_eval runs/phase6/deepseek-v41 --export
+```
+
+如原生判分独立失败，可对原目录使用 `--score`，只处理未评分及判分异常的产物，不调用 Agent。该步骤需要联网安装上游测试依赖。`--export` 的额外样例仅作诊断，依赖[固定 Python 镜像](benchmarks/README.md#infoorgbench-复现)。
+
+真实入口与离线入口隔离。新批次须事先重新确认付费范围，核对[官方模型与时段价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)、余额和校准。仅本机显式 `--live pair` 与 `--live rest` 读取 DEEPSEEK_API_KEY，均需 `--controls` 指向已通过的原生校准目录。先审查双端结果再扩围。预留按高峰估算，结算展示按用量计算的费用估值。所有原始结果、请求摘要和报告保留在被 Git 忽略的 runs/。
 
 ## 开发流程
 

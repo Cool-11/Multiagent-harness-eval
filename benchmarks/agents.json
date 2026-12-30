@@ -1,0 +1,18 @@
+{
+  "task": "regex-log",
+  "prompt": "Write regex.txt with a Python regex matching only the date after IP in the sample: IP 2024-01-01 and other 2024-02-03 on separate lines.",
+  "verifier": "local-two-lines-v1",
+  "model": "eval-fixture-v1",
+  "mode": "loopback",
+  "rounds": 1,
+  "timeout_ms": 60000,
+  "max_calls_per_slot": 2,
+  "reserve_micro_cny": 4000,
+  "agents": [
+    {"id":"codex","version":"0.177.4","protocol":"responses"},
+    {"id":"dsh","version":"0.3.0-rc.2","protocol":"messages"},
+    {"id":"pi","version":"1.10.0","protocol":"messages"},
+    {"id":"opencode","version":"2.5.1","protocol":"messages"},
+    {"id":"claude","version":"2.1.347","protocol":"messages"}
+  ]
+}

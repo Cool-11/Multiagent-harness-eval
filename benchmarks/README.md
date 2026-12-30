@@ -1,6 +1,6 @@
 # 公开 Benchmark 选题与能力验证
 
-首批三题的来源和关键文件哈希见 [candidates.json](candidates.json)。regex-log 已在固定镜像中校准，另外两题仍为候选。题包、参考答案、日志和密钥不进入本仓库。
+首批三题的来源和关键文件哈希见 [candidates.json](candidates.json)。regex-log 与 Recap/mini-002 已校准，db-wal-recovery 仍为候选。题包、参考答案、日志和密钥不进入本仓库。
 
 ## regex-log 复现
 
@@ -20,6 +20,21 @@ python -m regex_log --submission .\regex.txt
 | [Terminal-Bench 2 · regex-log](https://github.com/harbor-framework/terminal-bench-2/tree/2fd12b88aafdd04a52c298e3940bcb189f9766d6/regex-log) | 按指定位置交付表达式，由上游 tests/test.sh 和 test_outputs.py 验证 | D2 文件落点。若能看到验证失败与重试，可观察 D3 | 单题不能说明长上下文能力 |
 | [Terminal-Bench 2 · db-wal-recovery](https://github.com/harbor-framework/terminal-bench-2/tree/2fd12b88aafdd04a52c298e3940bcb189f9766d6/db-wal-recovery) | 隔离副本中恢复记录，检查输出与上游测试结果 | D2 交付。D3 只记录真实失败后的调整，不把“恢复数据”直接当成“Agent 自身纠错” | 不能从通过结果反推工具使用过程 |
 | [InfoOrgBench · Recap/mini-002](https://github.com/microsoft/InfoOrgBench/tree/98b7dc9d6738cfaa97db97850df6fcc1ee90b988/benchmark) | 使用上游 run_task.py 和冻结题包，区分记录完整性与层次结构 | D2 记录落点。若有中途遗忘约束的证据，可分析 D4 | 文件分错组本身不能证明丢失上下文 |
+
+## InfoOrgBench 复现
+
+```powershell
+docker pull python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+python -m calibrate --download
+python -m calibrate
+python -m calibrate --workspace .\workspace
+```
+
+首次使用 `--download` 只补齐未缓存的固定文件。日常复核默认离线。校验三个候选共 25 份登记文件后，只将已核验的 InfoOrgBench 题包和原生评分引擎挂载到断网容器。db-wal-recovery 只做文件完整性检查，未开展评分或产品运行。
+
+最后一条为可选的本地提交评分。工作区填写只含 Recap/mini-002 记录的目录，保留上游定义的文件名与目录层次。拒绝链接、特殊文件、超过 64 KiB 的单个文件、超过 8 层或 512 个条目的工作区。评分器仅访问冻结副本，报告保留目录摘要与统计，不写入原始记录正文。校准通过和提交有效分别用 calibrated 和 submission.valid 表示。
+
+2026-12-29 复核 52 条记录，参考树结构分 1.0，跨父目录错放一条得 0.9684828584。缺失一条时上游返回无效及原始 0 分，平台将有效分数置为 null，避免与合法零分混合。完整参考副本和空目录也分别验证为满分与无效。报告位于 `runs/calibration/<id>/report.json`。同日 regex-log 原生三例复验得到 1、0、0。依赖下载失败且没有目标测试记录时仍判为环境异常。
 
 ## 离线横评
 
